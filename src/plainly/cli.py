@@ -1,19 +1,19 @@
-"""plainly: read the long Markdown your coding agent wrote. The point comes first, the rest when you ask for it.
+"""plainly: walk through the long Markdown your coding agent wrote. You see the whole of it first, then go into what matters.
 
   plainly FILE            open a document here
   plainly                 choose one: the documents the agent beside you just named, then the newest ones
   plainly open FILE       for agents: open it in a pane beside this one
-  plainly --text FILE     print the first screen as text
+  plainly --text FILE     print what it says and what is in it
   plainly --demo          show an invented document
 
 Claude reads the document through your own Claude Code (`claude -p`), so its text goes to Anthropic like
 anything else you show Claude. With --no-claude nothing is sent and you get the document's own words.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, queue, re, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import brief, history
 from .doc import Document
-from .reader import Reader
 
 
 def read(path):
@@ -73,18 +73,55 @@ def choose(block):
 
 
 def ask_which(block):
+    """The document the person picks, and whether there was more than one to pick from."""
     block = block or os.environ.get("REX_BLOCK")
     paths, n = choose(block)
     if not paths:
         sys.exit("No Markdown files here. Name one: plainly FILE")
     if len(paths) == 1:
-        return paths[0]
+        return paths[0], False
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        sys.exit("Name one of these: plainly FILE\n" + "\n".join(paths))
+    from .explorer import run
     from .picker import Picker
-    from .screen import run
-    got = run(Picker(paths, n, os.path.realpath(os.getcwd())))
-    if got == "closed":
+    v = Picker(paths, n, os.path.realpath(os.getcwd()))
+    run(v)
+    if v.done in (True, "closed"):
         sys.exit(0)
-    return got
+    return v.done, True
+
+
+class Asker:
+    """Asks Claude in the background, a few things at a time, the most useful first."""
+
+    def __init__(self, tell):
+        self.tell, self.jobs, self.answers, self.wake, self.n = tell, queue.PriorityQueue(), queue.Queue(), os.pipe(), 0
+        for _ in range(3):
+            threading.Thread(target=self.work, daemon=True).start()
+
+    def ask(self, job, value=None):
+        self.n += 1
+        self.jobs.put(({"explain": 0, "first": 1, "ideas": 2}.get(job, 3), self.n, job, value))
+
+    def work(self):
+        while True:
+            _, _, job, value = self.jobs.get()
+            try:
+                out = job, value, self.tell(job, value), None
+            except Exception as e:                          # whatever goes wrong, the document can still be read
+                out = job, value, None, str(e) or type(e).__name__
+            self.answers.put(out)
+            os.write(self.wake[1], b"x")
+
+    def tick(self, v):
+        for want in v.wants:
+            self.ask(*want)
+        v.wants.clear()
+        some = False
+        while not self.answers.empty():
+            v.got(*self.answers.get())
+            some = True
+        return some
 
 
 def open_beside(argv):
@@ -103,17 +140,15 @@ def open_beside(argv):
     print("Opened beside this pane. The user's answers will arrive in your prompt when they send them. Don't wait for them.")
 
 
-def as_text(doc):
-    got = brief.first(doc)
-    out = [got["point"], "", got["what"]]
+def as_text(doc, model="sonnet"):
+    with ThreadPoolExecutor(2) as pool:
+        got, groups = pool.map(lambda f: f(doc, model), (brief.first, brief.ideas))
+    out = [got["point"]]
     if got["skimmed"]:
         out.append("It is too long to read whole, so this is from the start of each part.")
-    for title, items in (("Needs you", [a["question"] + (f" ({' / '.join(a['options'])})" if a["options"] else "") + " " + a["why"] for a in got["needs_you"]]),
-                         ("Where it stands", [f"{s['label']}: {dict(done='done', now='in progress', next='not yet')[s['state']]}" for s in got["steps"]]),
-                         ("Worth knowing", [d["text"] for d in got["decided"]])):
-        if items:
-            out += ["", title + ":", *("- " + i for i in items)]
-    return "\n".join(out)
+    if got["needs_you"]:
+        out += ["", "Needs an answer:"] + ["- " + a["question"] + (f" ({' / '.join(a['options'])})" if a["options"] else "") + " " + a["why"] for a in got["needs_you"]]
+    return "\n".join(out + ["", "What is in it:"] + [f"- {g['name']}: {g['say']}" for g in groups])
 
 
 def show(argv):
@@ -125,30 +160,50 @@ def show(argv):
     ap.add_argument("--to", metavar="BLOCK", help="paste your answers into this Rex pane instead of the clipboard")
     ap.add_argument("--demo", action="store_true", help="show an invented document")
     a = ap.parse_args(argv)
-    from .screen import run
     if a.demo:
         from . import demo
-        doc, seen = demo.document(), demo.seen()
-        tell = lambda job, value: {"first": lambda: brief.check_first(doc, demo.FIRST), "sections": lambda: brief.check_sections(doc, demo.SECTIONS),
-                                   "explain": lambda: demo.PLAIN}[job]()
-    else:
-        path = a.file or ask_which(a.to)
+        doc, answers = demo.document(), demo.answers()
+        def tell(job, value):
+            time.sleep(0.6)                                 # long enough to see that it can be used before Claude is done
+            return answers(job, value)
+        read_it(doc, demo.seen(), tell, a)
+        return
+    while True:
+        path, shelf = (a.file, False) if a.file else ask_which(a.to)
         doc, seen = read(path), history.load(path)
-        if not doc.sections:
+        if not doc.words:
             sys.exit(f"{path} is empty")
-        if a.text:
-            print(as_text(doc))
+        if a.text or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(as_text(doc, a.model))
             return
-        tell = lambda job, value: brief.first(doc, a.model) if job == "first" else brief.sections(doc, a.model) if job == "sections" else brief.explain(doc.sections[value], a.model)
-        if a.no_claude:
-            def tell(job, value):
-                raise brief.Failed("Claude is turned off")
-    reader = Reader(doc, seen)
-    end = run(reader, tell)
-    if not a.demo:
+        tell = lambda job, value: brief.first(doc, a.model) if job == "first" else brief.ideas(doc, a.model) if job == "ideas" else \
+            brief.sections(doc, value, a.model) if job == "sections" else brief.explain(doc.sections[value], a.model)
+        end = read_it(doc, seen, None if a.no_claude else tell, a, shelf)
         history.save(path, doc)
-    if end == "sent":
-        text = reader.message_for_agent()
+        if end != "back":
+            return
+
+
+def read_it(doc, seen, tell, a, shelf=False):
+    from .explorer import run
+    from .reader import Reader
+    v = Reader(doc, seen, shelf)
+    if tell:
+        asker = Asker(tell)
+        asker.ask("first")
+        if len([s for s in doc.sections if s.blocks]) > 3:
+            asker.ask("ideas")
+        else:
+            v.problems["ideas"] = "too short to need it"
+        for i in range(len(brief.batches(doc))):
+            asker.ask("sections", i)
+        run(v, asker.wake, asker.tick)
+    else:
+        v.problems.update(first="Claude is turned off", off=True)
+        run(v)
+    sys.stdout.write("\x1b]7501;state=clear\x1b\\")
+    if v.done == "sent":
+        text = v.message_for_agent()
         if a.to:
             paste(a.to, text)
         elif sys.platform == "darwin":
@@ -156,6 +211,7 @@ def show(argv):
             print(text + "\nCopied. Paste it into your agent.")
         else:
             print(text)
+    return v.done
 
 
 def main():

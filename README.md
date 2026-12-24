@@ -1,25 +1,24 @@
 # plainly
 
-Read the long Markdown your coding agent wrote. The point comes first, the rest when you ask for it.
+Walk through the long Markdown your coding agent wrote, instead of scrolling it.
 
-![A progress log opened in plainly: one sentence in large type, a map of the whole document made of small squares, a question with buttons to answer it, what changed since last time, a line of stages, and one sentence for each section](assets/demo.png)
+![A progress log as a ring: six plainly named parts inside, their sections around them, every paragraph on the rim, with one sentence about each part and a question to answer below](assets/demo.png)
 
 Agents write plans, reports and logs that run to thousands of words, full of names they made up. Other viewers make that text
-prettier. plainly helps you take it in:
+prettier. plainly shows you the whole of it first, and lets you go into what matters:
 
-- **The first screen is the document in a few sentences:** the outcome, what needs you, where it stands, what is worth knowing.
-- **You see its size before you read it.** The whole document is drawn as small squares: white is worth reading, amber asks you
-  something, blue is new, grey is detail and history. Point at a square to see what it is, and click to go there.
-- **Each section is one sentence** until you open it. History and evidence are folded away.
-- **You can check every line.** Point at one to see the words it came from, and click to see them in place. A line whose
-  evidence isn't in the document is left out, and a number that isn't there is marked.
+- **The ring is the document.** Claude sorts it into a few parts with everyday names. Around them are the sections, and every
+  paragraph is a slice as wide as it is long. Bright is worth reading, dark is details and history.
+- **Point** at a slice to see what it says. **Click** to go in. **Click the middle** to come back.
+- **A section opens as a page:** what it says in plain words, what its made-up names mean, then the document's own words. The
+  ring stays in the corner as a map.
+- **You answer in place.** Questions the document leaves to you are asked one at a time, with buttons. You can also say
+  something about a section. It all lands in your agent's prompt, ready to send.
 - **It remembers what you read**, so the second time you see what is new.
-- **Made-up names have a dotted line under them.** Point at one for its meaning. Guesses say they are guesses.
-- **`e` explains a section** in plain words, above the original.
-- **You answer in place.** Click an answer or write a comment, press `s`, and it all lands in your agent's prompt, ready to send.
+- **You don't wait for it.** The ring is there at once, from the document's own headings, and Claude's names replace them.
 
-The summaries are Claude's, and it can still misread a document: evidence that exists isn't proof that a sentence is right.
-Open the original before you decide something that matters.
+The summaries are Claude's, and it can still misread a document. A question whose evidence isn't
+in the document is left out, and a number that isn't there is marked, but read the original before you decide something that matters.
 
 ## Install
 
@@ -29,13 +28,13 @@ uv tool install git+https://github.com/NMitchem/plainly
 plainly --demo
 ```
 
-It needs [Claude Code](https://claude.com/claude-code), signed in, and a terminal that can show pictures. I use it in
-[Rex](https://www.superlogical.com/rex). Ghostty, kitty and WezTerm have the same graphics protocol, but I haven't tested them.
+It needs [Claude Code](https://claude.com/claude-code), signed in, and it's built for [Rex](https://www.superlogical.com/rex). The ring is
+sharpest in a terminal that can show pictures. Elsewhere it is drawn with colored blocks.
 
 ## Use
 
 `plainly PLAN.md` opens a document, and `plainly` alone lets you choose: the ones your agent just named, then
-the newest in the project, with how long each one is and whether it changed since you read it.
+the newest in the project, as one ring where each is as big as it is long.
 
 **With a key, in Rex.** Press it in the agent's pane, and your answers go back to that pane:
 
@@ -53,18 +52,19 @@ It also teaches the agent to write documents that need less of this.
 
 | | |
 | --- | --- |
-| Click, or `↑` `↓` and Enter | Open or fold a section |
+| Point, or `↑` `↓` | See what a slice is |
+| Click, or Enter | Go in |
+| Click the middle, or Esc | Go back |
+| Wheel, `←` `→` on a page | Read on, previous and next section |
 | `1` `2` `3` | Choose an answer |
-| `e` / `c` | Explain a section / comment on it |
-| `s` | Send your answers and comments |
-| `a` | Open everything |
-| Space, `b`, `g`, `G` | Page down, page up, top, bottom |
+| `s` | Send your answers |
 | `q` | Close |
 
 ## What it sends and keeps
 
-The document goes to Claude through your own Claude Code, twice, with no tools, plugins or saved session, and counts towards
-your usage. `--no-claude` sends nothing and shows each section's first sentence instead. Of a document over 60,000 words, only
+The document goes to Claude through your own Claude Code, with no tools, plugins or saved session, and counts
+towards your usage. It is asked for the point, the parts, and a sentence for each section (in batches of 24), then once for each
+page you open. `--no-claude` sends nothing and shows the document's own headings and words. Of a document over 60,000 words, only
 the start of each section is sent, and the page says so.
 
 Answers are kept in `~/.cache/plainly`, so opening a document again is instant. `~/.local/state/plainly` has section titles and

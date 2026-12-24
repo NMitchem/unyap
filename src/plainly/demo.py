@@ -41,35 +41,32 @@ Renamed `ingest_v2` to `imports`. The migration is now split in two so that the 
 """
 
 FIRST = {
-    "what": "A progress log for replacing the service that imports customers' files.",
     "point": "The new importer is about five times faster and nearly ready to switch on. It hasn't had a load test, and one customer's old dates are still wrong.",
     "needs_you": [{
         "question": "What should happen to old exports that don't say their time zone?",
         "why": "They are skipped today, and after the switch customers won't see them at all.",
         "options": ["Assume UTC (right for about 94%)", "Hold them and ask customers"],
-        "quote": "We can assume UTC, which is right for about 94% of them, or hold them back and ask each customer."}],
-    "decided": [
-        {"text": "There is no separate queue to run any more, and 4 workers do the job of 12.", "quote": "so there is one thing fewer to run"},
-        {"text": "A file that fails 5 times is set aside with its first bad line shown.", "quote": "A file that fails 5 times is parked and shows up in the dead-letter view"},
-        {"text": "Going back takes one setting for 14 days, plus some cleaning up by hand.", "quote": "Keep dual-write for 14 days so that going back is one flag."}],
-    "steps": [
-        {"label": "Write to both", "state": "done", "quote": "Dual-write is on in staging since T7"},
-        {"label": "Copy old data", "state": "now", "quote": "The backfill has replayed 2,140,000 of 2,600,000 rows"},
-        {"label": "Load test", "state": "next", "quote": "The load test has not been run against the new index."},
-        {"label": "Switch customers over", "state": "next", "quote": "Freeze v1 writes for ten minutes, late on a weekday evening."}]}
+        "quote": "We can assume UTC, which is right for about 94% of them, or hold them back and ask each customer."}]}
+
+IDEAS = {"ideas": [
+    {"name": "Where it stands", "say": "Most old data is copied and clean, but nobody has tested it under load.", "sections": [0, 1]},
+    {"name": "What gets better", "say": "Imports take 9 seconds instead of 48, with fewer parts that can break.", "sections": [2, 4]},
+    {"name": "Still undecided", "say": "Old exports without a time zone need a decision before the switch.", "sections": [3]},
+    {"name": "Switching over", "say": "Ten minutes without imports one evening, and two weeks to change your mind.", "sections": [5]},
+    {"name": "The date bug", "say": "One customer's older rows are hours off. The fix is written, barely tried.", "sections": [6]},
+    {"name": "History and tests", "say": "Review notes and test runs, kept for later.", "sections": [7, 8, 9]}]}
 
 SECTIONS = {
     "sections": [
-        {"id": 0, "gist": "The log of the import rewrite.", "weight": "detail"},
-        {"id": 1, "gist": "Most old data is copied and checks clean, except for one customer. Speed under load is untested.", "weight": "key"},
-        {"id": 2, "gist": "Fewer moving parts: no queue, and a bad file is set aside instead of retried row by row.", "weight": "key"},
-        {"id": 3, "gist": "Someone has to decide what to do with old exports that have no time zone.", "weight": "key"},
-        {"id": 4, "gist": "A 10 MB file takes 9 seconds instead of 48, with a third of the workers.", "weight": "key"},
-        {"id": 5, "gist": "The switch pauses imports for ten minutes one evening, and can be undone for 14 days.", "weight": "key"},
-        {"id": 6, "gist": "One customer's older rows are 7 or 8 hours off. A correction is written but barely tried.", "weight": "detail"},
-        {"id": 7, "gist": "Imports now get 120 seconds before another worker may take them.", "weight": "record"},
-        {"id": 8, "gist": "Names were tidied, and the index now builds without blocking.", "weight": "record"},
-        {"id": 9, "gist": "All 214 import tests pass. One switch-over test was skipped.", "weight": "record"}],
+        {"id": 1, "name": "How far the copy is", "gist": "Most old data is copied and checks clean, except for one customer. Speed under load is untested.", "weight": "key"},
+        {"id": 2, "name": "Fewer moving parts", "gist": "There is no queue any more, and a bad file is set aside instead of retried row by row.", "weight": "key"},
+        {"id": 3, "name": "Old exports", "gist": "Someone has to decide what to do with old exports that have no time zone.", "weight": "key"},
+        {"id": 4, "name": "Speed", "gist": "A 10 MB file takes 9 seconds instead of 48, with a third of the workers.", "weight": "key"},
+        {"id": 5, "name": "The switch", "gist": "The switch pauses imports for ten minutes one evening, and can be undone for 14 days.", "weight": "key"},
+        {"id": 6, "name": "Dates that are hours off", "gist": "One customer's older rows are 7 or 8 hours off. A correction is written but barely tried.", "weight": "detail"},
+        {"id": 7, "name": "Third review", "gist": "Imports now get 120 seconds before another worker may take them.", "weight": "record"},
+        {"id": 8, "name": "Second review", "gist": "Names were tidied, and the index now builds without blocking.", "weight": "record"},
+        {"id": 9, "name": "Test runs", "gist": "All 214 import tests pass. One switch-over test was skipped.", "weight": "record"}],
     "terms": [
         {"term": "Dual-write", "meaning": "Saving every import to the old and the new system at once.", "source": "general"},
         {"term": "backfill", "meaning": "Copying the old data into the new system.", "source": "general"},
@@ -78,13 +75,21 @@ SECTIONS = {
         {"term": "cutover", "meaning": "The moment customers move from the old importer to the new one.", "source": "general"},
         {"term": "dead-letter view", "meaning": "The list of files that failed too often and were set aside.", "source": "document"}]}
 
-PLAIN = """For ten minutes one evening, nobody can import. After that, everyone reads from the new system, and you can go back for two weeks.
+SWITCH = """For ten minutes one evening, nobody can import. After that, everyone reads from the new system, and you can go back for two weeks.
 
 - First 40 customers, then the rest
 - Going back is one setting, and nothing is deleted
 - Files imported in between have to be matched up **by hand**
 
 It doesn't say who decides to go back."""
+
+
+def answers():
+    from . import brief
+    doc = document()
+    gist = {s["id"]: s["gist"] for s in SECTIONS["sections"]}
+    return lambda job, value: brief.check_first(doc, FIRST) if job == "first" else brief.check_ideas(doc, IDEAS) if job == "ideas" else \
+        brief.check_sections(doc, SECTIONS) if job == "sections" else SWITCH if value == 5 else gist.get(value, "")
 
 
 def document():

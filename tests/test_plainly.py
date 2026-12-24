@@ -2,10 +2,11 @@ import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 
 import pytest
 
-from plainly import brief, cli, demo, fonts, history
+from plainly import brief, cli, demo, history
 from plainly.doc import PART, Document
+from plainly.explorer import cells
 from plainly.picker import Picker
-from plainly.reader import Reader, minutes
+from plainly.reader import Reader, lay, minutes, outline
 
 
 @pytest.fixture
@@ -13,24 +14,32 @@ def doc():
     return demo.document()
 
 
+ANSWERS = [("first", None), ("ideas", None), ("sections", 0)]
+
+
 @pytest.fixture
 def reader(doc):
     r = Reader(doc, demo.seen())
-    r.resize(900, 700)
-    r.got("first", None, brief.check_first(doc, demo.FIRST))
-    r.got("sections", None, brief.check_sections(doc, demo.SECTIONS))
+    r.resize(90, 66, (14, 28))
+    told = demo.answers()
+    for job, value in ANSWERS:
+        r.got(job, value, told(job, value))
     return r
 
 
-def spot(r, action, value=None):
-    return next(s for s in r.page.spots if s[4] == action and value in (None, s[5]))
+def words(r):
+    return ["".join(row).rstrip() for row in r.frame(blocks=False)[0]]
 
 
-def click(r, action, value=None):
-    x0, y0, x1, y1, *_ = spot(r, action, value)
-    r.top = 0
-    r.scroll(y0 - 100)
-    r.click((x0 + x1) / 2, y0 - r.top + 3)
+def said(r):
+    return " ".join(" ".join(words(r)).split())
+
+
+def click(r, text):
+    """Click a line under the list, or on a page, by what it says."""
+    row = next(i for i, line in enumerate(words(r)) if text in line)
+    what = r.at(4, row)
+    r.tap(what[1]) if isinstance(what, tuple) else r.enter(what)
 
 
 # ---- the document
@@ -58,18 +67,28 @@ def test_an_empty_document_has_no_sections():
 
 def test_every_quote_in_the_demo_is_real(doc):
     got = brief.check_first(doc, demo.FIRST)
-    assert got["dropped"] == 0 and not got["unsure"]
-    assert [a["section"] for a in got["needs_you"]] == [3] and [s["section"] for s in got["steps"]] == [1, 1, 1, 5]
+    assert len(got["needs_you"]) == len(demo.FIRST["needs_you"]) and not got["unsure"]
+    assert [a["section"] for a in got["needs_you"]] == [3]
     assert not any(g["unsure"] for g in brief.check_sections(doc, demo.SECTIONS)["gists"].values())
 
 
 def test_an_invented_quote_or_number_is_left_out(doc):
-    bad = dict(demo.FIRST, point="It is 99 times faster.", decided=[
-        {"text": "It was approved.", "quote": "the owner approved the whole plan"},
-        {"text": "There are 55 workers.", "quote": "Workers poll every 2 s"},
-        {"text": "Workers look every 2 seconds.", "quote": "workers POLL every 2 s."}])
-    got = brief.check_first(doc, bad)
-    assert [d["text"] for d in got["decided"]] == ["Workers look every 2 seconds."] and got["dropped"] == 2 and got["unsure"]
+    ask = lambda q, quote: {"question": q, "why": "", "options": [], "quote": quote}
+    got = brief.check_first(doc, {"point": "It is 99 times faster.", "needs_you": [
+        ask("Approve it?", "the owner approved the whole plan"), ask("Is 55 enough?", "Workers poll every 2 s"), ask("Is 2 seconds fine?", "workers POLL every 2 s.")]})
+    assert [a["question"] for a in got["needs_you"]] == ["Is 2 seconds fine?"] and got["unsure"]
+
+
+def test_every_section_lands_in_exactly_one_group(doc):
+    g = lambda name, *ids: {"name": name, "say": "", "sections": list(ids)}
+    got = brief.check_ideas(doc, {"ideas": [g("a", 1, 2, 2, 99), g("b", 2, 3), g("c", 1)]})
+    assert [(x["name"], x["sections"]) for x in got] == [("a", [1, 2]), ("b", [3]), ("Everything else", [4, 5, 6, 7, 8, 9])]
+
+
+def test_a_long_document_is_asked_about_in_parts_that_miss_nothing():
+    d = Document("\n\n".join(f"## S{i}\n\nword word" for i in range(60)))
+    got = brief.batches(d)
+    assert len(got) == 3 and [s.id for b in got for s in b] == list(range(60))
 
 
 def test_a_wrong_number_in_a_section_is_marked(doc):
@@ -80,7 +99,8 @@ def test_a_wrong_number_in_a_section_is_marked(doc):
 
 def test_a_huge_document_is_cut_to_fit_and_says_so():
     d = Document("\n\n".join(f"## S{i}\n\n" + "word " * 650 for i in range(300)))
-    text, skimmed = brief.numbered(d)
+    some, skimmed = brief.chosen(d)
+    text = brief.numbered(some, brief.LIMIT // len(some))
     assert skimmed and len(text.split()) <= brief.LIMIT * 1.05 and "[[299]]" in text and "[[100]]" not in text
 
 
@@ -136,138 +156,162 @@ def test_a_renamed_section_is_not_new_and_a_removed_one_is_counted(tmp_path, mon
 
 # ---- the page
 
-def test_it_starts_with_the_point_and_folds_the_rest(reader):
-    assert [(i.kind, i.id) for i in reader.page.items] == [("ask", 0), *(("row", n) for n in (1, 2, 3, 4, 5)), ("group", 6)]
-    click(reader, "group", 6)
-    assert [i.id for i in reader.page.items if i.kind == "row"] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+def test_the_rings_are_the_whole_document(reader, doc):
+    for r in (reader, Reader(doc)):
+        assert r.root.size == doc.words
+        for n in r.nodes:
+            assert not n.kids or n.size == sum(k.size for k in n.kids), n.name
+        assert sorted(r.order()) == [s.id for s in doc.sections if s.blocks]
 
 
-def test_new_sections_are_never_folded(doc):
-    r = Reader(doc, demo.seen())
-    r.resize(900, 700)
-    r.got("sections", None, brief.check_sections(doc, {"terms": [], "sections": [dict(s, weight="record") for s in demo.SECTIONS["sections"]]}))
-    assert {("row", 3), ("row", 4)} <= {(i.kind, i.id) for i in r.page.items}
+def test_the_first_screen_says_what_matters(reader):
+    text = "\n".join(words(reader))
+    for part in ("about five times faster", "matters most", "Where it stands", "Still undecided", "What should happen to old exports", "○ Hold them and ask customers",
+                 "New since you read it 2 days ago", "click: go in   middle: back"):
+        assert part in text, part
+    assert "Dual-write" not in text                         # the document's own jargon waits until it is asked for
 
 
-def test_clicking_a_section_shows_the_original(reader):
-    before = reader.page.height
-    click(reader, "row", 2)
-    assert reader.open == {2} and reader.page.height > before
-    click(reader, "row", 2)
-    assert reader.open == set() and reader.page.height == before
+def test_it_can_be_used_before_claude_has_read_it(doc):
+    r = Reader(doc)
+    r.resize(90, 66, (14, 28))
+    text = said(r).replace(" 2 min to read", "")
+    assert "Claude is reading it" in text and "Status at 4f1c2aa" in text and "T9 cutover plan" in text
+    assert len(outline(Document("\n\n".join(f"## S{i}\n\nword" for i in range(60))))) == 8
 
 
-def test_a_line_opens_the_words_it_came_from(reader):
-    click(reader, "source", (5, "Keep dual-write for 14 days so that going back is one flag."))
-    assert 5 in reader.open and reader.at == ("row", 5)
-    y = spot(reader, "quote")[1]
-    assert reader.top <= y <= reader.top + reader.h
+def test_history_is_darker_than_what_matters(reader):
+    dark = {n.name: n.fade for n in reader.nodes if n.data and n.data[0] == "section"}
+    assert dark["Speed"] == 0 < dark["Dates that are hours off"] < dark["Test runs"]
+
+
+def test_going_into_a_section_shows_it_in_plain_words_and_its_own(reader):
+    reader.enter(reader.section_node(5))
+    assert reader.small and reader.wants == [("explain", 5)]
+    assert any("Claude is writing this" in x for x in words(reader))
+    reader.got("explain", 5, demo.SWITCH)
+    text = "\n".join(words(reader))
+    for part in ("Switching over", "The switch", "nobody can import", "Dual-write: Saving every import", "The document's own words", "1. Freeze v1 writes for ten minutes", "back"):
+        assert part in text, part
+    reader.wants.clear()
+    reader.back()
+    assert not reader.small and reader.focus is reader.root
+    reader.enter(reader.section_node(5))
+    assert not reader.wants                                 # asked once
+
+
+def test_a_paragraph_opens_its_section_at_that_paragraph(doc):
+    d = Document("## A\n\n" + "\n\n".join(f"paragraph {i} " + "word " * 30 for i in range(30)))
+    r = Reader(d)
+    r.resize(90, 40, (14, 28))
+    r.enter(next(n for n in r.nodes if n.data == ("block", 0, 20)))
+    r.got("explain", 0, "Short.")
+    text = "\n".join(words(r))
+    assert "paragraph 20" in text and "paragraph 2 " not in text
+    for _ in range(50):
+        r.wheel(1)
+    assert "Say something to the agent" in "\n".join(words(r))
+
+
+def test_back_returns_to_where_it_was(reader):
+    idea = next(n for n in reader.root.kids if n.name == "What gets better")
+    reader.focus = idea
+    assert reader.enter(idea.kids[0]) and reader.focus is reader.root
+    assert reader.arrow("C") and reader.now == 4
+    reader.back()
+    assert reader.focus.name == "What gets better" and reader.dom == (reader.focus.x0, reader.focus.x1, 1.0)
+
+
+def test_claudes_parts_wait_for_someone_who_already_went_in(doc):
+    r = Reader(doc)
+    r.resize(90, 66, (14, 28))
+    r.focus = r.root.kids[0]
+    r.got("ideas", None, brief.check_ideas(doc, demo.IDEAS))
+    assert not r.groups and r.waiting
+    r.focus = r.root
+    r.settle_in()
+    assert [n.name for n in r.root.kids][0] == "Where it stands"
 
 
 def test_answers_and_comments_go_back_together(reader):
-    click(reader, "answer", (0, "Hold them and ask customers"))
-    click(reader, "answer", (0, "Assume UTC (right for about 94%)"))           # a change of mind
-    reader.at = ("row", 5)
-    reader.text("cnot on a Friday")
-    reader.key("enter")
-    assert reader.footer()[0].startswith("s: send 2 replies")
-    reader.text("q")
-    assert not reader.done and "not sent" in reader.footer()[0]
-    reader.text("s")
+    click(reader, "Hold them and ask customers")
+    assert reader.replies[0].text == "Hold them and ask customers"
+    reader.open(5)
+    reader.got("explain", 5, demo.SWITCH)
+    click(reader, "Say something to the agent")
+    for key in "Go wit\x7fth ité\r":
+        reader.typed(key)
+    assert reader.typing is None
+    assert reader.message_for_agent() == ("About import-v2.md:\n- What should happen to old exports that don't say their time zone? → Hold them and ask customers\n"
+                                          "- On the part “T9 cutover plan”: Go with ité\n")
+    reader.quit()
+    assert not reader.done and "2 replies not sent" in reader.note
+    click(reader, "Send 2 replies")
     assert reader.done == "sent"
-    assert reader.message_for_agent() == ("About import-v2.md:\n- What should happen to old exports that don't say their time zone? → Assume UTC (right for about 94%)\n"
-                                          "- On the section “T9 cutover plan”: not on a Friday\n")
 
 
-def test_an_own_answer_can_be_typed(reader):
-    click(reader, "answer", (0, None))
-    reader.text("Use the customer's zone, s and q included")
-    reader.key("enter")
-    assert [r.text for r in reader.replies] == ["Use the customer's zone, s and q included"] and not reader.done
-    reader.key("enter")
-    reader.key("clear")
-    reader.key("enter")
-    assert reader.replies == []                     # an empty answer takes it back
+def test_an_own_answer_can_be_typed_and_taken_back(reader):
+    click(reader, "Something else")
+    assert reader.typing == ""
+    for key in "Ask me\r":
+        reader.typed(key)
+    assert reader.replies[0].text == "Ask me"
+    reader.answer(("ask", 0), "q", "Ask me")
+    assert not reader.replies
+    reader.quit()
+    assert reader.done == "closed"
 
 
-def test_explaining_a_section_asks_once_and_shows_the_answer(reader):
-    asked = []
-    reader.start = lambda job, n: asked.append((job, n))
-    reader.at = ("row", 5)
-    reader.text("ee"[0])
-    assert asked == [("explain", 5)] and 5 in reader.open
-    short = reader.page.height
-    reader.got("explain", 5, demo.PLAIN)
-    assert reader.page.height > short
-    reader.text("e")
-    assert len(asked) == 1
-
-
-def test_words_have_meanings_on_hover_but_not_inside_paths(doc):
-    d = Document("## A\n\nThe shim is in `src/shim/a.py`, and `shim` runs it. The shim again.")
-    r = Reader(d)
-    r.resize(900, 700)
-    r.got("sections", None, {"gists": {}, "terms": [{"term": "shim", "meaning": "A layer.", "source": "guess"}]})
-    r.toggle(("row", 0))
-    terms = [s for s in r.page.spots if s[4] == "term"]
-    assert len(terms) == 1                          # once where it is first read
-    assert r.move(terms[0][0] + 2, terms[0][1] + 5 - r.top) and r.spot(*r.mouse)[4] == "term"
-    r.draw()
-
-
-def test_the_summary_arriving_does_not_move_what_is_being_read(doc):
+def test_questions_come_one_at_a_time(doc):
     r = Reader(doc)
-    r.resize(900, 400)
-    r.toggle(("row", 5))
-    r.top = r.item(("row", 5)).y0 - 50
-    r.got("first", None, brief.check_first(doc, demo.FIRST))
-    assert r.item(("row", 5)).y0 - r.top == pytest.approx(50)
+    r.resize(90, 66, (14, 28))
+    q = lambda i: dict(demo.FIRST["needs_you"][0], question=f"Question {i}?", section=3)
+    r.got("first", None, {"point": "x", "unsure": False, "skimmed": False, "needs_you": [q(1), q(2), q(3)]})
+    seen = lambda: [i for i in (1, 2, 3) if any(f"Question {i}?" in x for x in words(r))]
+    assert seen() == [1] and any("2 more questions" in x for x in words(r))
+    click(r, "Assume UTC")
+    assert seen() == [2]
+    click(r, "1 more question")
+    assert seen() == [3]
 
 
-def test_keys_reach_everything_and_long_sections_scroll_first(reader):
-    met = []
-    for _ in range(60):
-        reader.key("down")
-        if reader.at not in met:
-            met.append(reader.at)
-    assert met == [(i.kind, i.id) for i in reader.page.items]
-    reader.command("a")
-    reader.resize(900, 200)
-    reader.key("home")
-    reader.at = ("row", 6)
-    reader.top = reader.item(("row", 6)).y0
-    top = reader.top
-    reader.key("down")
-    assert reader.at == ("row", 6) and reader.top > top
+def test_words_are_explained_only_where_they_are_used(reader):
+    reader.open(6)
+    reader.got("explain", 6, "x")
+    text = "\n".join(words(reader))
+    assert "R-12: " not in text or "The time zone bug" in text
+    assert "shim:" not in text
 
 
-@pytest.mark.parametrize("w, h, u", [(260, 200, 1), (720, 500, 1), (3000, 1800, 2.2)])
-def test_nothing_leaves_the_page_at_any_size(doc, w, h, u):
-    r = Reader(Document(demo.TEXT + "\n\n## 日本語 🎉\n\n" + "x" * 400 + "\n\n```\n" + "y" * 400 + "\n```\n\n| " + " | ".join("abcdef") + " |\n" + "|---" * 6 + "|\n| " + " | ".join(["wide words here"] * 6) + " |\n"), demo.seen())
-    r.resize(w, h, u)
-    r.got("first", None, brief.check_first(doc, demo.FIRST))
-    r.command("a")
-    assert all(x0 >= 0 and x1 <= w for x0, _, x1, _, *_ in r.page.spots)
-    while True:
-        r.draw()
-        if not r.scroll(h):
-            break
+@pytest.mark.parametrize("size", [(90, 66), (177, 60), (60, 30), (30, 12)])
+def test_it_draws_at_any_size(doc, size):
+    r = Reader(doc, demo.seen())
+    r.resize(*size, (14, 28))
+    told = demo.answers()
+    for job, value in ANSWERS:
+        r.got(job, value, told(job, value))
+    for step in (lambda: None, lambda: r.open(4), lambda: r.got("explain", 4, demo.SWITCH), lambda: r.wheel(1), r.back):
+        step()
+        w, h, px = r.picture(1.0)
+        assert px.size == w * h and r.frame()[0].shape == (size[1], size[0])
+
+
+def test_no_line_is_wider_than_the_page():
+    wide = "| a | b |\n|---|---|\n| " + "long " * 40 + " | x |\n\n- " + "w" * 300 + "\n\n```\n" + "c" * 300 + "\n```\n\n> " + "日本語 " * 60
+    for width in (30, 84):
+        for b in Document(wide).sections[0].blocks:
+            for line in lay(b, width, None):
+                assert cells(line.text) <= width
 
 
 def test_without_claude_the_document_is_still_there(doc):
     r = Reader(doc)
-    r.resize(900, 700)
-    r.got("first", None, None, "Claude Code isn't installed")
-    r.got("sections", None, None, "Claude Code isn't installed")
-    assert len([i for i in r.page.items if i.kind == "row"]) == 9 and r.draw()
+    r.resize(90, 66, (14, 28))
+    r.problems.update(first="Claude is turned off", off=True)
+    assert "No summary: Claude is turned off" in said(r).replace(" 2 min to read", "")
+    r.open(5)
+    assert not r.wants and "Freeze v1 writes" in "\n".join(words(r))
 
-
-def test_characters_the_font_lacks_come_from_another():
-    f = fonts.font(20)
-    assert "".join(t for t, _ in fonts.split("a → 日 b", f)) == "a → 日 b" and fonts.width("a\ufe0f", f) == fonts.width("a", f)
-
-
-# ---- the program
 
 def test_it_finds_the_documents_an_agent_named(tmp_path):
     (tmp_path / "docs").mkdir()
@@ -293,32 +337,6 @@ def squares(r):
     return [q for q in r.page.spots if q[4] == "map"]
 
 
-def test_the_map_shows_every_section_by_its_length(doc):
-    r = Reader(doc)
-    r.resize(1300, 1500, 1.5)
-    r.got("sections", None, brief.check_sections(doc, demo.SECTIONS))
-    long = [s for s in doc.sections if s.blocks]
-    assert list(dict.fromkeys(q[5] for q in squares(r))) == [s.id for s in long]
-    wide = {s.id: sum(q[2] - q[0] for q in squares(r) if q[5] == s.id) for s in long}
-    a, b = max(long, key=lambda s: s.words), min(long, key=lambda s: s.words)
-    assert wide[a.id] > wide[b.id]
-    pitch = 10 * r.u
-    n = {i: round(w / pitch) for i, w in wide.items()}
-    assert n[a.id] / max(1, n[b.id]) == pytest.approx(a.words / max(b.words, 1), rel=0.5)
-
-
-def test_clicking_the_map_opens_that_section(doc):
-    r = Reader(doc)
-    r.resize(1300, 900, 1.5)
-    r.got("sections", None, brief.check_sections(doc, demo.SECTIONS))
-    x0, y0, x1, y1, _, section = squares(r)[-1]
-    r.move((x0 + x1) / 2, (y0 + y1) / 2)
-    r.draw()                                                # with its name in a card
-    r.click((x0 + x1) / 2, (y0 + y1) / 2)
-    assert r.at == ("row", section) and section in r.open
-    assert 0 <= r.item(r.at).y0 - r.top < r.h
-
-
 def test_time_to_read_is_said_the_way_people_say_it():
     assert [minutes(220 * n) for n in (0, 1, 89, 90, 120, 207)] == ["1 min", "1 min", "89 min", "1 h 30 min", "2 h", "3 h 27 min"]
 
@@ -329,28 +347,21 @@ def test_choosing_a_document(tmp_path, monkeypatch):
     for i, n in enumerate(names):
         (tmp_path / f"{n}.md").write_text(f"# The {n} of the week\n" + "word " * 900 * (i + 1))
     paths = [str(tmp_path / f"{n}.md") for n in names]
-    from plainly.doc import Document
     history.save(paths[1], Document((tmp_path / "plan.md").read_text(), paths[1]))
     history.save(paths[2], Document("old", paths[2]))
     os.utime(paths[1], (1000, 1000))
     os.utime(paths[2], (time.time() + 50, time.time() + 50))
     p = Picker(paths, 1, str(tmp_path))
-    assert [f.state for f in p.files] == ["", "read", "changed"]
-    for size in ((1358, 1700, 1.55), (400, 300, 1.0)):
-        p.resize(*size)
-        assert p.draw().size == size[:2]
-    p.text("j")
-    p.key("enter")
-    assert p.done == paths[1]
-    p = Picker(paths)
-    p.resize(1300, 1000, 1.5)
-    x0, y0, x1, y1, *_ = next(q for q in p.page.spots if q[5] == 2)
-    p.click((x0 + x1) / 2, (y0 + y1) / 2)
+    assert [f.state for f in p.files] == ["", "you've read it", "changed since you read it"]
+    for size in ((90, 66), (30, 12)):
+        p.resize(*size, (14, 28))
+        assert p.picture(1.0)[2].size and p.frame()[0].shape == size[::-1]
+    p.resize(90, 66, (14, 28))
+    text = "\n".join(words(p))
+    assert "Your agent just named one of these" in text and "Your agent just named it, written" in text and "Changed since you read it" in text
+    assert p.enter(p.root.kids[1]) and p.done == paths[1]
+    p.enter(p.root.kids[2].kids[0])
     assert p.done == paths[2]
-    p = Picker(paths)
-    p.resize(1300, 1000, 1.5)
-    p.text("acesq")                                         # letters that mean something in the reader do nothing here
-    assert p.done == "closed"
 
 
 def terminal(args, answer, then, env, size=(40, 100, 1000, 800)):
@@ -385,8 +396,9 @@ YES = b"\x1b_Gi=31;OK\x1b\\\x1b[?1016;2$y\x1b[?62c"
 def test_the_whole_program(tmp_path):
     env = dict(SSH_CONNECTION="x", XDG_STATE_HOME=str(tmp_path), PATH="/usr/bin:/bin")
     (tmp_path / "x.md").write_text(demo.TEXT)
-    code, out = terminal(["--demo"], YES, [b"\x1b[B", b"1", b"q", b"q"], env)
-    assert code == 0 and "1 reply not sent" in out and "state=blocked" in out and "state=clear" in out and "f=24,o=z" in out
+    code, out = terminal(["--demo"], YES, [b""] * 8 + [b"1", b"\x1b[B", b"q", b"q"], env)
+    plain = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out).replace(" ", "")          # only cells that changed are written
+    assert code == 0 and "1replynotsent" in plain and "state=blocked" in out and "state=clear" in out and "f=24,o=z" in out
     code, out = terminal([str(tmp_path / "x.md"), "--no-claude"], YES, [b" ", b"\x1b[<65;50;50M", b"\x1b"], env)
     assert code == 0 and len(os.listdir(tmp_path / "plainly")) == 1
 
