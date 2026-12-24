@@ -352,7 +352,7 @@ class Reader(Explorer):
         if not left:
             return b"\x1b]7501;state=clear\x1b\\" if self.first else b""
         text = base64.b64encode("".join(c for c in left[0]["question"] if c.isprintable()).encode()[:200]).decode()
-        return f"\x1b]7501;state=blocked:kind=question:app=plainly:msg={text}\x1b\\".encode()
+        return f"\x1b]7501;state=blocked:kind=question:app=unyap:msg={text}\x1b\\".encode()
 
     def key(self, name):
         if name == "s" and self.replies:

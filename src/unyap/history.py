@@ -25,7 +25,7 @@ class Seen:
 
 
 def file(path):
-    base = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "plainly")
+    base = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "unyap")
     return os.path.join(base, digest(os.path.realpath(path)) + ".json")
 
 

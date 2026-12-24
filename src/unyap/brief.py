@@ -64,7 +64,7 @@ class Failed(Exception):
 
 
 def folder():
-    path = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "plainly")
+    path = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "unyap")
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
 

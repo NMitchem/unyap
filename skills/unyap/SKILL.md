@@ -1,5 +1,5 @@
 ---
-name: plainly
+name: unyap
 description: Write long Markdown so a person can take it in, and open it for them. Use whenever you write or finish a plan, spec, report, review, progress log or any Markdown file over about 400 words that the user is meant to read, or when the user asks what a document says. Opening it needs Rex.
 ---
 
@@ -17,6 +17,6 @@ The person reading did not follow the work. They have a minute, and they want to
 7. **Put history and evidence last**, or in another file.
 
 ## Open it for them
-`plainly open FILE.md` shows it in a pane beside yours, as a small page colored by its parts, which they can click through, with the point and the open questions. It returns at once. Their answers arrive in your prompt when they send them, so don't wait or poll. Open a document once, when it is ready to be read.
+`unyap open FILE.md` shows it in a pane beside yours, as a small page colored by its parts, which they can click through, with the point and the open questions. It returns at once. Their answers arrive in your prompt when they send them, so don't wait or poll. Open a document once, when it is ready to be read.
 
-`plainly --text FILE.md` prints the same first screen for you: the point, the questions and the parts. Use it to check a document before you hand it over: if the point or the questions are wrong there, the document is unclear.
+`unyap --text FILE.md` prints the same first screen for you: the point, the questions and the parts. Use it to check a document before you hand it over: if the point or the questions are wrong there, the document is unclear.

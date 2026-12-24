@@ -3,11 +3,11 @@ import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 import numpy as np
 import pytest
 
-from plainly import brief, cli, demo, history
-from plainly.doc import PART, Document
-from plainly.explorer import ASK, LETTERS, NEW, cells, lines_of
-from plainly.picker import Picker
-from plainly.reader import Reader, lay, minutes, outline
+from unyap import brief, cli, demo, history
+from unyap.doc import PART, Document
+from unyap.explorer import ASK, LETTERS, NEW, cells, lines_of
+from unyap.picker import Picker
+from unyap.reader import Reader, lay, minutes, outline
 
 
 @pytest.fixture
@@ -421,11 +421,11 @@ def test_choosing_a_document(tmp_path, monkeypatch):
 
 
 def terminal(args, answer, then, env, size=(40, 100, 1000, 800)):
-    """Run plainly in a pretend terminal that answers its questions, send it input, and return (exit code, output)."""
+    """Run unyap in a pretend terminal that answers its questions, send it input, and return (exit code, output)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.environ.update(env)
-        os.execv(sys.executable, [sys.executable, "-m", "plainly", *args])
+        os.execv(sys.executable, [sys.executable, "-m", "unyap", *args])
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size))
     out, end, todo, asked = b"", time.time() + 15, list(then), False
     while time.time() < end:
@@ -456,12 +456,12 @@ def test_the_whole_program(tmp_path):
     plain = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out).replace(" ", "")          # only cells that changed are written
     assert code == 0 and "1replynotsent" in plain and "state=blocked" in out and "state=clear" in out and "f=24,o=z" in out
     code, out = terminal([str(tmp_path / "x.md"), "--no-claude"], YES, [b" ", b"\x1b[<65;50;50M", b"\x1b"], env)
-    assert code == 0 and len(os.listdir(tmp_path / "plainly")) == 1
+    assert code == 0 and len(os.listdir(tmp_path / "unyap")) == 1
 
 
 def test_mistakes_are_explained(tmp_path):
     (tmp_path / "e.md").write_text("")
-    run = lambda *a: subprocess.run([sys.executable, "-m", "plainly", *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stderr
+    run = lambda *a: subprocess.run([sys.executable, "-m", "unyap", *a], capture_output=True, text=True, stdin=subprocess.DEVNULL).stderr
     assert "No such file" in run("nope.md")
     assert "is empty" in run(str(tmp_path / "e.md"))
     assert "needs a terminal" in run("--demo")

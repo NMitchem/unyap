@@ -1,7 +1,7 @@
 """Draws assets/demo.png from the invented document: uv run tools/make_picture.py"""
 from shot import shot
-from plainly import demo
-from plainly.reader import Reader
+from unyap import demo
+from unyap.reader import Reader
 
 doc, told = demo.document(), demo.answers()
 r = Reader(doc, demo.seen())

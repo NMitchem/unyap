@@ -1,17 +1,17 @@
 -- Rex plugin: read the documents your agent writes, beside the agent.
 --
---   require("plugins.plainly").setup{ key = "cmd+shift+r" }
+--   require("plugins.unyap").setup{ key = "cmd+shift+r" }
 --
 -- Options:
 --   key      a key for "Read a Document" (default: none)
 --   ratio    the share of the pane it takes, from 0 to 1 (default: 0.55)
---   command  how to run plainly, if it isn't on your shell's PATH (default: "plainly")
+--   command  how to run unyap, if it isn't on your shell's PATH (default: "unyap")
 local M = {}
 
 function M.setup(opts)
   opts = opts or {}
   rex.action{
-    name        = "plainly",
+    name        = "unyap",
     title       = "Read a Document",
     description = "Open the Markdown your agent just wrote, with the point first",
     category    = "Tools",
@@ -27,13 +27,13 @@ function M.setup(opts)
         layout    = rex.layout.block{
           flavor  = "com.superlogical.terminal.shell",
           label   = "Document",
-          options = { command = { opts.command or "plainly", "--to", ctx.block_id } },
+          options = { command = { opts.command or "unyap", "--to", ctx.block_id } },
         },
       }
       if not result then error(err, 0) end
     end,
   }
-  if opts.key then rex.bind(opts.key, "plainly") end
+  if opts.key then rex.bind(opts.key, "unyap") end
 end
 
 return M

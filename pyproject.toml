@@ -1,7 +1,7 @@
 [project]
-name = "plainly"
+name = "unyap"
 version = "0.1.0"
-description = "Read the long Markdown files Claude Code writes in minutes: a clickable map of the document, with every part explained in plain words. A Rex plugin."
+description = "Claude yaps. Read the long Markdown files it writes in minutes: a small clickable page of the whole document, with every part explained in plain words. For the terminal and Rex."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 dependencies = ["markdown-it-py>=4", "numpy>=2"]
 
 [project.scripts]
-plainly = "plainly.cli:main"
+unyap = "unyap.cli:main"
 
 [dependency-groups]
 dev = ["pillow>=11", "pytest>=8"]

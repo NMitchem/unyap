@@ -1,10 +1,10 @@
-"""plainly: walk through the long Markdown your coding agent wrote. You see the whole of it first, then go into what matters.
+"""unyap: walk through the long Markdown your coding agent wrote. You see the whole of it first, then go into what matters.
 
-  plainly FILE            open a document here
-  plainly                 choose one: the documents the agent beside you just named, then the newest ones
-  plainly open FILE       for agents: open it in a pane beside this one
-  plainly --text FILE     print what it says and what is in it
-  plainly --demo          show an invented document
+  unyap FILE            open a document here
+  unyap                 choose one: the documents the agent beside you just named, then the newest ones
+  unyap open FILE       for agents: open it in a pane beside this one
+  unyap --text FILE     print what it says and what is in it
+  unyap --demo          show an invented document
 
 Claude reads the document through your own Claude Code (`claude -p`), so its text goes to Anthropic like
 anything else you show Claude. With --no-claude nothing is sent and you get the document's own words.
@@ -77,11 +77,11 @@ def ask_which(block):
     block = block or os.environ.get("REX_BLOCK")
     paths, n = choose(block)
     if not paths:
-        sys.exit("No Markdown files here. Name one: plainly FILE")
+        sys.exit("No Markdown files here. Name one: unyap FILE")
     if len(paths) == 1:
         return paths[0], False
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        sys.exit("Name one of these: plainly FILE\n" + "\n".join(paths))
+        sys.exit("Name one of these: unyap FILE\n" + "\n".join(paths))
     from .explorer import run
     from .picker import Picker
     v = Picker(paths, n, os.path.realpath(os.getcwd()))
@@ -125,16 +125,16 @@ class Asker:
 
 
 def open_beside(argv):
-    ap = argparse.ArgumentParser(prog="plainly open", description="Open a document beside this pane. The user's answers are pasted into this pane's prompt.")
+    ap = argparse.ArgumentParser(prog="unyap open", description="Open a document beside this pane. The user's answers are pasted into this pane's prompt.")
     ap.add_argument("file")
     ap.add_argument("--focus", action="store_true", help="move the keyboard to it")
     a = ap.parse_args(argv)
     block = os.environ.get("REX_BLOCK")
     if not block:
-        sys.exit("plainly open needs Rex. Elsewhere, ask the user to run: plainly FILE")
+        sys.exit("unyap open needs Rex. Elsewhere, ask the user to run: unyap FILE")
     read(a.file)                        # complain here, where the agent can see it
     r = rex("split", "-b", block, "--split=right", "--ratio=55", f"--focus={str(a.focus).lower()}", "--label=" + os.path.basename(a.file), "--shell=none", "--",
-            sys.executable, "-m", "plainly", "--to", block, "--", os.path.abspath(a.file))
+            sys.executable, "-m", "unyap", "--to", block, "--", os.path.abspath(a.file))
     if r.returncode:
         sys.exit("Couldn't open a pane: " + r.stderr.strip())
     print("Opened beside this pane. The user's answers will arrive in your prompt when they send them. Don't wait for them.")
@@ -152,7 +152,7 @@ def as_text(doc, model="sonnet"):
 
 
 def show(argv):
-    ap = argparse.ArgumentParser(prog="plainly", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="unyap", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", nargs="?")
     ap.add_argument("--text", action="store_true", help="print the first screen as text")
     ap.add_argument("--no-claude", action="store_true", help="send nothing to Claude")
