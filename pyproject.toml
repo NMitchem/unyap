@@ -1,0 +1,22 @@
+[project]
+name = "plainly"
+version = "0.1.0"
+description = "Read the long Markdown your coding agent wrote: the point first, the rest when you ask for it"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["pillow>=11", "markdown-it-py>=4"]
+
+[project.scripts]
+plainly = "plainly.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
