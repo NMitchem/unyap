@@ -548,9 +548,10 @@ class Layout:
         new, changed = (sum(v == k for v in r.new.values()) for k in ("new", "changed"))
         gone = r.seen.gone(r.doc)
         parts = [f"{n} {word}" for n, word in ((new, "new"), (changed, "changed"), (gone, "removed")) if n]
+        marked = ", marked in blue below" if new or changed else ""
         self.y += 18 * self.u
         if parts:
-            self.words([Span("Since you read it "), Span(r.seen.when + ": ", bold=False), Span(", ".join(parts), bold=True), Span(f" section{'s' * (new + changed + gone != 1)}{", marked in blue below" if new or changed else ""}.")], 15, NEW)
+            self.words([Span("Since you read it "), Span(r.seen.when + ": ", bold=False), Span(", ".join(parts), bold=True), Span(f" section{'s' * (new + changed + gone != 1)}{marked}.")], 15, NEW)
         else:
             self.words([Span(f"Nothing has changed since you read it {r.seen.when}.")], 15, DIM)
 
