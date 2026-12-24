@@ -12,7 +12,7 @@ anything else you show Claude. With --no-claude nothing is sent and you get the 
 import argparse, json, os, queue, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import brief, history
+from . import __version__, brief, history
 from .doc import Document
 
 
@@ -153,6 +153,7 @@ def as_text(doc, model="sonnet"):
 
 def show(argv):
     ap = argparse.ArgumentParser(prog="unyap", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("file", nargs="?")
     ap.add_argument("--text", action="store_true", help="print the first screen as text")
     ap.add_argument("--no-claude", action="store_true", help="send nothing to Claude")

@@ -3,7 +3,7 @@ import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 import numpy as np
 import pytest
 
-from unyap import brief, cli, demo, history
+from unyap import __version__, brief, cli, demo, history
 from unyap.doc import PART, Document
 from unyap.explorer import ASK, LETTERS, NEW, cells, lines_of
 from unyap.picker import Picker
@@ -465,3 +465,8 @@ def test_mistakes_are_explained(tmp_path):
     assert "No such file" in run("nope.md")
     assert "is empty" in run(str(tmp_path / "e.md"))
     assert "needs a terminal" in run("--demo")
+
+
+def test_version():
+    out = subprocess.run([sys.executable, "-m", "unyap", "--version"], capture_output=True, text=True).stdout
+    assert out == f"unyap {__version__}\n"
