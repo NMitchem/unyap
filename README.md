@@ -21,7 +21,7 @@ brew install nmitchem/tap/unyap
 unyap --demo
 ```
 
-Or with [uv](https://docs.astral.sh/uv): `uv tool install git+https://github.com/NMitchem/unyap`
+Or with [uv](https://docs.astral.sh/uv), much quicker on an Intel Mac: `uv tool install git+https://github.com/NMitchem/unyap`
 
 Or tell Claude Code: *Install github.com/NMitchem/unyap and open the last plan you wrote.*
 
