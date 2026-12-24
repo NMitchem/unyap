@@ -3,7 +3,7 @@
 Get through the long Markdown files Claude Code writes, without reading every word. In your terminal, with a
 key for [Rex](https://www.superlogical.com/rex).
 
-![An invented progress log drawn as a small page: every word is a tiny bar in the color of its part, old notes are faded, and a mark in the margin shows where a question waits. Beside it, one sentence about each part](assets/demo.png)
+![An invented progress log drawn as a small page: every word is a tiny bar in the color of its part, old notes are faded, and a mark in the margin shows where a question waits. Beside it, one sentence about each part](assets/demo.gif)
 
 Markdown viewers make the text prettier. plainly tells you what it says:
 
