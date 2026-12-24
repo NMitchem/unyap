@@ -1,13 +1,16 @@
 # plainly
 
-Walk through the long Markdown your coding agent wrote, instead of scrolling it. A tool for
-[Rex](https://www.superlogical.com/rex).
+Get through the long Markdown files Claude Code writes, without reading every word. In your terminal, with a
+key for [Rex](https://www.superlogical.com/rex).
 
 ![A progress log as a ring: six plainly named parts inside, their sections around them, every paragraph on the rim, with one sentence about each part and a question to answer below](assets/demo.png)
 
-Claude sorts the document into a few parts with everyday names. Bright is worth reading, dark is details and history. Click to
-go in, down to a page that says it in plain words above the original. Answer its questions there, and they land in your
-agent's prompt.
+Markdown viewers make the text prettier. plainly tells you what it says:
+
+- **The whole document as one chart,** in a few parts with everyday names. Bright is worth reading, dark is details.
+- **Plain words first.** Click a part to read what it says, with the original below.
+- **Answer its questions there,** and they land in your agent's prompt.
+- **It remembers what you read,** and shows what is new.
 
 ## Install
 
@@ -18,6 +21,8 @@ brew install uv
 uv tool install git+https://github.com/NMitchem/plainly
 plainly --demo
 ```
+
+Or tell Claude Code: *Install github.com/NMitchem/plainly and open the last plan you wrote.*
 
 ## In Rex
 

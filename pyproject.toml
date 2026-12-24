@@ -1,7 +1,7 @@
 [project]
 name = "plainly"
 version = "0.1.0"
-description = "Walk through the long Markdown your coding agent wrote, instead of scrolling it"
+description = "Read the long Markdown files Claude Code writes in minutes: a clickable map of the document, with every part explained in plain words. A Rex plugin."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
