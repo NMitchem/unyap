@@ -3,11 +3,11 @@
 Get through the long Markdown files Claude Code writes, without reading every word. In your terminal, with a
 key for [Rex](https://www.superlogical.com/rex).
 
-![A progress log as a ring: six plainly named parts inside, their sections around them, every paragraph on the rim, with one sentence about each part and a question to answer below](assets/demo.png)
+![An invented progress log drawn as a small page: every word is a tiny bar in the color of its part, old notes are faded, and a mark in the margin shows where a question waits. Beside it, one sentence about each part](assets/demo.png)
 
 Markdown viewers make the text prettier. plainly tells you what it says:
 
-- **The whole document as one chart,** in a few parts with everyday names. Bright is worth reading, dark is details.
+- **The whole document as one small page,** colored by what each part is about. Bright is worth reading, faded is history.
 - **Plain words first.** Click a part to read what it says, with the original below.
 - **Answer its questions there,** and they land in your agent's prompt.
 - **It remembers what you read,** and shows what is new.

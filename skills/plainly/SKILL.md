@@ -17,6 +17,6 @@ The person reading did not follow the work. They have a minute, and they want to
 7. **Put history and evidence last**, or in another file.
 
 ## Open it for them
-`plainly open FILE.md` shows it in a pane beside yours, as a ring of its parts they can click through, with the point and the open questions. It returns at once. Their answers arrive in your prompt when they send them, so don't wait or poll. Open a document once, when it is ready to be read.
+`plainly open FILE.md` shows it in a pane beside yours, as a small page colored by its parts, which they can click through, with the point and the open questions. It returns at once. Their answers arrive in your prompt when they send them, so don't wait or poll. Open a document once, when it is ready to be read.
 
 `plainly --text FILE.md` prints the same first screen for you: the point, the questions and the parts. Use it to check a document before you hand it over: if the point or the questions are wrong there, the document is unclear.

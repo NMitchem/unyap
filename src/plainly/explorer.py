@@ -1,20 +1,20 @@
-"""A ring you can walk through: one whole, split into parts, their parts, and so on, down to every single thing.
+"""A document as a small page you can walk through: every word is a tiny bar, in reading order, in the color of its part.
 
-Point at a slice to see what it is, click to go in, click the middle to come back. This module knows how to draw and move;
-what the slices are, and what is said about them, comes from outside. The drawing is the one from diskmap.
+Point at a line to see what it says, click to go in. This module knows how to draw and move; what the parts are, and what is
+said about them, comes from outside.
 """
 import base64, os, re, select, signal, struct, sys, termios, time, tty, unicodedata, zlib, fcntl
 from multiprocessing import shared_memory
 import numpy as np
 
 rgb = lambda h: np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
-SURFACE, INK, INK2, ROW = rgb("#191919"), rgb("#efefef"), rgb("#9c9c9c"), rgb("#333333")
-ASK = rgb("#ffb84d")
+SURFACE, PAPER, INK, INK2, ROW = rgb("#191919"), rgb("#262627"), rgb("#efefef"), rgb("#9c9c9c"), rgb("#333333")
+ASK, NEW = rgb("#ffb84d"), rgb("#5cb2ff")
 # Neighbors in this order stay apart for color-blind readers on this background.
 COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
 GREY = "#7a7a7a"
-THIN = 0.25          # slices narrower than this many columns are drawn as one block
-BINS = 16384         # steps around the circle in the pixel version, about four per pixel at the rim
+LETTERS, MARGIN = 66, 4         # letters on a line of the small page, and beside it
+PITCH = [*range(18, 1, -1), 1.5]                            # pixels from line to line, largest first
 
 
 class Node:
@@ -25,7 +25,7 @@ class Node:
 
     @property
     def mark(self):
-        """What it is known by when the ring is built again."""
+        """What it is known by when the parts change."""
         return self.name if self.data is None else self.data
 
     def path(self):
@@ -74,17 +74,17 @@ def clip(s, n):
 
 class Explorer:
     """Subclass it to say what the numbers mean: see amount(), title(), facts(), below() and act()."""
-    keys = "click: go in   middle: back   q: quit"
-    short = "click: go in   middle: back   q: quit"
+    keys = short = "click: go in   esc: back   q: quit"
     everything = "Everything"
     lines = 1                           # rows for each thing in the list, at most: more than one leaves room for a sentence
     head = 2                            # rows for the title
 
     def __init__(self, root):
         self.size, self.note, self.cell = None, "", (10, 20)
-        self.dom, self.reveal, self.done = (0.0, 1.0, 0.0), 1.0, False
+        self.reveal, self.done = 1.0, False
+        self.hits, self.taps, self.listing = {}, {}, (0, 0)     # what can be clicked beside the page, by row
         self.first_row = 0
-        self.small = False              # True: the ring sits in the corner as a map, and page() has the rest of the pane
+        self.small = False              # True: the page is a narrow map at the side, and page() has the rest of the pane
         self.typing = None              # text being typed: then every key goes to typed()
         self.plant(root)
 
@@ -99,9 +99,12 @@ class Explorer:
     def facts(self):
         return ""
 
-    def middle(self, n):
-        """Lines for the middle of the ring: (text, bright)."""
-        return [(self.amount(n), True)]
+    def sheets(self):
+        """What is written on each sheet: lists of (node, kind, text, indent). Kinds: title, text, item, code."""
+        return []
+
+    def flag(self, n):
+        """The color of a mark in the margin beside something, or None."""
 
     def below(self, n):
         """Lines under the list: (text, color), or (text, color, value) for a line that can be clicked. What follows a None is
@@ -130,7 +133,7 @@ class Explorer:
         return False
 
     def page(self, put, rows, cols):
-        """Draws everything but the ring while it is small. put(row, column, text, color, background)"""
+        """Draws everything beside the map while the page is small. put(row, column, text, color, background)"""
 
     def wheel(self, way):
         """The wheel turned: 1 is down, -1 is up."""
@@ -159,45 +162,32 @@ class Explorer:
     # ---- the tree
 
     def plant(self, root):
-        self.root, self.nodes, levels, base = root, [], [], []
+        self.root, self.nodes, base = root, [], []
 
-        def place(n, x0, x1, depth, color, i):
-            n.id, n.x0, n.x1, n.depth = len(self.nodes), x0, x1, depth
+        def place(n, depth, color):
+            n.id, n.depth = len(self.nodes), depth
             self.nodes.append(n)
-            c = mix(color, SURFACE, min(0.10 * (depth - 1), 0.45) if depth else 0)
-            if i % 2 and depth > 1:
-                c = mix(c, INK, 0.10)
-            base.append(mix(c, SURFACE, n.fade))
-            while len(levels) <= depth:
-                levels.append([])
-            levels[depth].append(n)
-            x, total = x0, max(sum(k.size for k in n.kids), n.size, 1e-9)
+            base.append(mix(color, PAPER, n.fade))
             for j, k in enumerate(n.kids):
                 k.parent = n
-                w = (x1 - x0) * k.size / total
-                place(k, x, x + w, depth + 1, rgb(k.color) if k.color else rgb(COLORS[j]) if depth == 0 and j < len(COLORS) else rgb(GREY) if depth == 0 else color, j)
-                x += w
+                place(k, depth + 1, rgb(k.color) if k.color else rgb(COLORS[j]) if depth == 0 and j < len(COLORS) else rgb(GREY) if depth == 0 else color)
+            n.last = len(self.nodes)                        # everything inside it comes before this
 
-        place(root, 0.0, 1.0, 0, SURFACE, 0)
+        place(root, 0, rgb(GREY))
         self.base = np.array(base, dtype=np.float32)
-        self.levels = [(np.array([n.x0 for n in lv]), np.array([n.x1 for n in lv]), np.array([n.id for n in lv])) for lv in levels]
-        self.nx0, self.nx1 = np.array([n.x0 for n in self.nodes]), np.array([n.x1 for n in self.nodes])
-        self.nd = np.array([n.depth for n in self.nodes])
-        self.up = np.array([n.parent.id if n.parent else 0 for n in self.nodes])
         self.color = self.base.copy()
-        self.rings = min(5, max(3, len(levels) - 1))
-        self.focus, self.pick, self.lay = root, None, {}
+        self.focus, self.pick, self.drawn = root, None, None
 
     def update(self, root):
-        """The numbers changed: stay in the same place if it still exists."""
+        """The parts changed: stay in the same place if it still exists, and let the colors change slowly."""
         focus, pick = self.focus.path(), self.pick and self.pick.path()
+        old = {n.mark: self.color[n.id] for n in self.nodes}
         self.plant(root)
+        for n in self.nodes:
+            if n.mark in old:
+                self.color[n.id] = old[n.mark]
         self.focus = self.find(focus) or root
         self.pick = self.find(pick) if pick else None
-        self.dom = (self.focus.x0, self.focus.x1, float(self.focus.depth))
-        if self.size:
-            size, self.size = self.size, None
-            self.resize(*size, self.cell)
 
     def find(self, path):
         n = self.root
@@ -210,164 +200,117 @@ class Explorer:
     # ---- where things are
 
     def resize(self, cols, rows, cell=(10, 20)):
-        self.size, self.cell, self.geo, self.lay = (cols, rows), cell, {}, {}
-        side = min((rows - 1 - self.head) * 2, cols - 46)
-        under = min(cols - 2, (rows - self.reserve() - self.head + 2) * 2)
-        self.wide = side >= under
-        d = max(16, min(26, cols // 3) if self.small else side if self.wide else under)
-        d -= d % 2
-        self.d, self.R = d, d / 2
-        self.left, self.top = (1, 1) if self.small else ((1 if self.wide else (cols - d) // 2), self.head)
-        self.r0 = self.R * 0.34
-        self.ring = (self.R - self.r0) / self.rings
-        S = self.S = 3 if d <= 170 else 2
-        a = (np.arange(d * S) + 0.5) / S - self.R
-        X, Y = np.meshgrid(a, a)
-        cx, cy = np.meshgrid(np.arange(d) + 0.5 - self.R, np.arange(0, d, 2) + 1 - self.R)      # middle of each cell
-        self.cells = np.hypot(cx, cy), (np.arctan2(cx, -cy) / (2 * np.pi)) % 1.0
-        self.rad = np.hypot(X, Y).ravel()
-        self.ang = ((np.arctan2(X, -Y) / (2 * np.pi)) % 1.0).ravel()
+        self.size, self.cell, self.drawn = (cols, rows), cell, None
+        self.wide = self.small or cols >= 84
+        if self.small:
+            self.left, self.top, self.room = 1, 1, (max(8, min(24, cols // 5)), rows - 3)
+        elif self.wide:
+            self.left, self.top, self.room = 1, self.head, (cols - 46, rows - self.head - 2)
+        else:
+            self.left, self.top, self.room = 1, self.head, (cols - 2, max(6, rows - self.reserve() - self.head))
 
     def reserve(self):
-        """Rows kept free for words when they go under the ring."""
+        """Rows kept free for words when they go under the page."""
         return 6 + min(9, max(4, len(self.root.kids))) * min(2, self.lines)
 
-    def locate(self, rad, ang):
-        """Node id and distance to its nearest edge (in pixels) for points of the disc; -1 where there is none."""
-        x0, x1, y0 = self.dom
-        y = (rad - self.r0) / self.ring + y0
-        lv = np.floor(y).astype(int) + 1
-        x = x0 + ang * (x1 - x0)
-        ids = np.full(rad.shape, -1)
-        edge = np.full(rad.shape, 9.0)
-        inside = (rad >= self.r0) & (rad <= self.R)
-        for d in range(max(1, int(y0) + 1), min(len(self.levels), int(y0) + self.rings + 2)):
-            m = np.nonzero(inside & (lv == d))[0]
-            if not len(m):
-                continue
-            a, b, n = self.levels[d]
-            xm = x[m]
-            i = np.clip(np.searchsorted(a, xm, "right") - 1, 0, None)
-            ok = (xm >= a[i]) & (xm < b[i])
-            if self.reveal < 1:
-                ok &= ang[m] < ease_out((self.reveal - 0.10 * (d - 1 - int(y0))) / 0.6)
-            m, i, xm = m[ok], i[ok], xm[ok]
-            ids[m] = n[i]
-            px = 2 * np.pi * rad[m] / (x1 - x0)
-            wide = (b[i] - a[i]) * px > 3
-            e = np.minimum(xm - a[i], b[i] - xm) * px
-            edge[m] = np.where(wide, np.minimum(e, (y[m] % 1.0) * self.ring), (y[m] % 1.0) * self.ring)
-        return ids, edge
+    @property
+    def box(self):
+        """The picture's columns and rows."""
+        return self.draft()["box"]
 
-    def geometry(self, scale):
-        """Where every pixel of the image sits on the disc. Lengths are in columns, as in locate()."""
-        if scale not in self.geo:
-            w, h = round(self.d * self.cell[0] * scale), round(self.d // 2 * self.cell[1] * scale)
-            k = min(w, h) / self.d
-            x = ((np.arange(w) + 0.5 - w / 2) / k).astype(np.float32)[None, :]
-            y = ((np.arange(h) + 0.5 - h / 2) / k).astype(np.float32)[:, None]
-            rad = np.hypot(x, y).ravel()
-            keep = np.flatnonzero((rad > self.r0 - 1 / k) & (rad < self.R + 1 / k))
-            ang = (np.arctan2(np.broadcast_to(x, (h, w)), -np.broadcast_to(y, (h, w))).ravel()[keep] / (2 * np.pi)) % 1.0
-            self.geo[scale] = w, h, k, keep, rad[keep], np.minimum((ang * BINS).astype(np.int32), BINS - 1)
-        return self.geo[scale]
+    def draft(self):
+        """The page as pixels that say what they belong to, so that changing colors is quick."""
+        if self.drawn:
+            return self.drawn
+        cw, ch = self.cell
+        W, H = round(self.room[0] * cw), round(self.room[1] * ch)
+        sheets = [lines_of(sheet) for sheet in self.sheets()] or [[]]
+        n = len(self.nodes)
+        if len(sheets) == 1:                                # one document, on as many pages as it takes
+            rows = sheets[0]
+            good = ch * 0.28                                # lines closer than this only if there is no other way
+            fits = []
+            for pitch in PITCH:
+                wide, pad = round((LETTERS + 2 * MARGIN) * pitch / 2.2), round(max(3, 1.4 * pitch))
+                fit = max(1, int((H - 2 * pad) // pitch))
+                gap = max(3, round(pitch * 1.2))
+                pages = max(1, -(-len(rows) // fit))
+                if pages * wide + (pages - 1) * gap <= W:
+                    fits.append((pages, pitch, wide, pad, fit, gap))
+            if fits:                                        # as few pages as possible, then as large as possible
+                pages, pitch, wide, pad, fit, gap = min((f for f in fits if f[1] >= good), default=fits[0], key=lambda f: (f[0], -f[1]))
+            else:                                           # too long even so: leave lines out evenly
+                pages = max(1, (W + gap) // (wide + gap))
+                rows = [rows[int(i * len(rows) / (pages * fit))] for i in range(pages * fit)]
+            tall = round((fit if pages > 1 else max(1, len(rows))) * pitch) + 2 * pad
+            places = [(i * (wide + gap), 0, rows[i * fit:(i + 1) * fit]) for i in range(pages)]
+        else:                                               # several documents: the start of each, side by side
+            gap = round(cw)
+            best = max(range(1, len(sheets) + 1), key=lambda k: min((W + gap) / k - gap, ((H + gap) / -(-len(sheets) // k) - gap) / 1.3))
+            high = -(-len(sheets) // best)
+            wide = int(min((W + gap) / best - gap, ((H + gap) / high - gap) / 1.3))
+            pitch, tall = wide * 2.2 / (LETTERS + 2 * MARGIN), int(wide * 1.3)
+            pad = round(max(3, 1.4 * pitch))
+            fit = max(1, int((tall - 2 * pad) // pitch))
+            places = [(i % best * (wide + gap), i // best * (tall + gap), rows[:fit]) for i, rows in enumerate(sheets)]
+        box = min(self.room[0], int(np.ceil(max(x for x, _, _ in places) + wide) / cw + 0.999)), min(self.room[1], int((max(y for _, y, _ in places) + tall) / ch + 0.999))
+        w, h = round(box[0] * cw), round(box[1] * ch)
+        px, line, when = np.full((h, w), 3 * n, np.int32), np.full((h, w), -1, np.int32), np.zeros((h, w), np.float32)
+        letter, thick = pitch / 2.2, max(1, round(pitch * 0.56))
+        for i, (x, y, rows) in enumerate(places):
+            sheet = slice(y, y + tall), slice(x, x + wide)
+            px[sheet] = 3 * n + 1
+            for a in range(4):                              # soft corners
+                px[[y + a, min(h - 1, y + tall - 1 - a)], x:x + 4 - a] = 3 * n
+                px[[y + a, min(h - 1, y + tall - 1 - a)], x + wide - 4 + a:x + wide] = 3 * n
+            start = 0.0 if len(places) == 1 or len(sheets) > 1 else i / len(places)
+            when[sheet] = (start + np.arange(px[sheet].shape[0]) / tall / (1 if start == 0.0 and len(sheets) > 1 else len(places)))[:, None]
+            for j, (node, kind, words) in enumerate(rows):
+                t = y + pad + round(j * pitch)
+                if t >= h:
+                    break
+                line[t:y + pad + round((j + 1) * pitch), x:x + wide] = node.id
+                b = t + thick + (1 if kind == "title" and pitch >= 5 else 0)
+                mark = self.flag(node) if words else None
+                if mark is not None:
+                    px[t:y + pad + round((j + 1) * pitch), x + round(letter):x + round(letter) + max(2, round(letter))] = 3 * n + (3 if mark is ASK else 2)
+                shade = node.id + n * {"title": 1, "code": 2}.get(kind, 0)
+                for a, z in words:
+                    a = x + round((MARGIN + a) * letter)
+                    px[t:b, a:max(a + 1, x + round((MARGIN + z) * letter))] = shade
+        self.drawn = dict(box=box, px=px, line=line, when=when)
+        return self.drawn
 
-    def layout(self, scale):
-        """Which slice each pixel shows and how much of the pixel it covers (for smooth edges)."""
-        key = (scale, self.dom, self.reveal)
-        if self.lay.get("key") != key:
-            w, h, k, keep, rad, bins = self.geometry(scale)
-            x0, x1, y0 = self.dom
-            top = int(y0)
-            a = (np.arange(BINS) + 0.5) / BINS
-            x = x0 + a * (x1 - x0)
-            ids = np.full((self.rings + 2, BINS), -1, np.int32)
-            show, slab = ids.copy(), np.zeros(ids.shape, bool)
-            edge, arc = np.zeros((2, self.rings + 2, BINS), np.float32)
-            shut = np.zeros(BINS, bool)
-            for j in range(self.rings + 2):
-                if top + 1 + j < len(self.levels):
-                    lo, hi, n = self.levels[top + 1 + j]
-                    i = np.clip(np.searchsorted(lo, x, "right") - 1, 0, None)
-                    ok = (x >= lo[i]) & (x < hi[i])
-                    if self.reveal < 1:
-                        ok &= a < ease_out((self.reveal - 0.10 * j) / 0.6)
-                    if j:
-                        shut |= slab[j - 1]         # what is inside a merged block, however deep, shows once you go in
-                        ok &= ~shut
-                    ids[j] = np.where(ok, n[i], -1)
-                    edge[j] = np.minimum(x - lo[i], hi[i] - x) / (x1 - x0)
-                    arc[j] = (hi[i] - lo[i]) / (x1 - x0)
-                    # Neighbours too thin to tell apart become one block, colored like the first of them.
-                    mid = 2 * np.pi * (self.r0 + (j + 0.5 - (y0 - top)) * self.ring)
-                    slab[j] = ok & (arc[j] * mid < THIN)
-                    mark = np.where(slab[j], -2 - self.up[ids[j]], ids[j])
-                    cuts = np.flatnonzero(np.diff(mark)) + 1
-                    runs = np.concatenate(([0], cuts, [BINS]))
-                    which = np.searchsorted(runs, np.arange(BINS), "right") - 1
-                    a0, a1, b = runs[which], runs[which + 1], np.arange(BINS) + 0.5
-                    edge[j] = np.where(slab[j], np.minimum(b - a0, a1 - b) / BINS, edge[j])
-                    arc[j] = np.where(slab[j], (a1 - a0) / BINS, arc[j])
-                    show[j] = np.where(slab[j], ids[j][a0], ids[j])
-            y = (rad - self.r0) / np.float32(self.ring) + np.float32(y0 - top)
-            ring = np.clip(y, 0, self.rings + 1).astype(np.int32)
-            y -= ring
-            flat = ring * BINS + bins
-            gap = np.float32(0.13 * k)                          # half the gap between slices
-            turn = np.float32(2 * np.pi * k) * rad              # pixels in a full turn at this radius
-            wide = arc.ravel()[flat] * turn
-            side = np.where(wide < 2, 1, edge.ravel()[flat] * turn - np.minimum(gap, 0.25 * wide) + 0.5)
-            cover = np.minimum(side, np.minimum(y, 1 - y) * np.float32(self.ring * k) - gap + 0.5)
-            cover = np.minimum(cover, np.minimum(self.R - rad, rad - self.r0) * np.float32(k) + 0.5)
-            cover = np.clip(cover, 0, 1)
-            soft = np.flatnonzero(cover < 1)
-            self.lay = dict(key=key, ids=ids, show=show, slab=slab, flat=flat, soft=soft, cover=cover[soft][:, None])
-        return self.lay
-
-    def picture(self, scale):
-        """The disc as (width, height, RGBA pixels)."""
-        w, h, _, keep, _, _ = self.geometry(scale)
-        lay = self.layout(scale)
-        paint = self.color[lay["show"]]
-        paint[lay["slab"]] = mix(paint[lay["slab"]], SURFACE, 0.22)
-        if self.pick:
-            paint[lay["ids"] == self.pick.id] = self.color[self.pick.id]
-        paint[lay["ids"] < 0] = SURFACE
-        paint = paint.reshape(-1, 3)
+    def picture(self):
+        """The page as (width, height, RGBA pixels)."""
+        d = self.draft()
+        paint = np.concatenate([self.color, mix(self.color, INK, 0.45), mix(self.color, PAPER, 0.15), [SURFACE, PAPER, NEW, ASK]])
         table = np.full((len(paint), 4), 255, np.uint8)
         table[:, :3] = paint.round()
         table = table.view(np.uint32).ravel()
-        px = table[lay["flat"]]
-        soft = paint[lay["flat"][lay["soft"]]]
-        px.view(np.uint8).reshape(-1, 4)[lay["soft"], :3] = (SURFACE + (soft - SURFACE) * lay["cover"]).round()
-        out = np.full(w * h, np.array([*SURFACE.astype(np.uint8), 255], np.uint8).view(np.uint32)[0], np.uint32)
-        out[keep] = px
-        return w, h, out
+        px = d["px"]
+        if self.reveal < 1:                                 # it is written from the top
+            n = 3 * len(self.nodes)
+            px = np.where((d["when"] > ease(self.reveal)) & (px != n), n + 1, px)
+        return px.shape[1], px.shape[0], table[px].ravel()
 
     def target(self):
-        if self.pick is None:
+        p = self.pick or (self.focus if self.focus is not self.root else None)
+        if p is None or p is self.root:
             return self.base
-        p = self.pick
-        mine = (self.nd >= p.depth) & (self.nx0 >= p.x0 - 1e-12) & (self.nx1 <= p.x1 + 1e-12)
-        c = mix(self.base, SURFACE, 0.55)
-        c[mine] = self.base[mine]
-        c[p.id] = mix(self.base[p.id], INK, 0.6 if self.small else 0.22)
+        if not p.kids and p.parent is not self.root:
+            p = p.parent                                    # pointing at a paragraph lights its section
+        c = mix(self.base, PAPER, 0.72)
+        c[p.id:p.last] = self.base[p.id:p.last]
+        if self.pick or self.small:
+            c[p.id:p.last] = mix(c[p.id:p.last], INK, 0.12)
         return c
 
     def settle(self, k):
-        """Move slice colors toward their goal; True while they are still moving."""
+        """Move the colors toward their goal; True while they are still moving."""
         t = self.target()
         self.color = t.copy() if np.abs(t - self.color).max() < 3 else mix(self.color, t, k)
-        return self.color is not t and not np.array_equal(self.color, t)
-
-    def slices(self):
-        """Which node is under each cell of the disc, -1 for none."""
-        rad, ang = self.cells
-        if not self.lay:
-            return self.locate(rad.ravel(), ang.ravel())[0].reshape(rad.shape)
-        j = np.floor((rad - self.r0) / self.ring).astype(int)
-        on = (j >= 0) & (rad <= self.R) & (j < self.rings)
-        return np.where(on, self.lay["ids"][np.where(on, j, 0), (ang * BINS).astype(int)], -1)
+        return not np.array_equal(self.color, t)
 
     def frame(self, blocks=True):
         """The whole pane as (characters, ink, background). Without blocks, only the words around the picture."""
@@ -375,20 +318,17 @@ class Explorer:
         ch = np.full((rows, cols), " ")
         fg = np.broadcast_to(INK, (rows, cols, 3)).copy()
         bg = np.broadcast_to(SURFACE, (rows, cols, 3)).copy()
-        d = self.d
+        across, tall = self.box
         if blocks:
-            S = self.S
-            ids, edge = self.locate(self.rad, self.ang)
-            px = np.broadcast_to(SURFACE, (len(ids), 3)).copy()
-            on = (ids >= 0) & (edge > 0.45)
-            px[on] = self.color[ids[on]]
-            px = px.reshape(d, S, d, S, 3).mean(axis=(1, 3))
-            h, w = min(d // 2, rows - self.top), min(d, cols - self.left)
-            lit = np.abs(px - SURFACE).max(axis=2) > 1
-            cell = (lit[0::2] | lit[1::2])[:h, :w]
-            at = (slice(self.top, self.top + h), slice(self.left, self.left + w))
-            ch[at] = np.where(cell, "▀", " ")
-            fg[at], bg[at] = px[0::2][:h, :w], px[1::2][:h, :w]
+            w, h, px = self.picture()
+            px = px.view(np.uint8).reshape(h, w, 4)[:, :, :3].astype(np.float32)
+            ys, xs = np.linspace(0, h, tall * 2 + 1).astype(int)[:-1], np.linspace(0, w, across + 1).astype(int)[:-1]
+            px = np.add.reduceat(np.add.reduceat(px, ys, axis=0), xs, axis=1)
+            px /= (np.diff([*ys, h])[:, None] * np.diff([*xs, w])[None, :])[:, :, None]
+            high, wide = min(tall, rows - self.top), min(across, cols - self.left)
+            at = (slice(self.top, self.top + high), slice(self.left, self.left + wide))
+            ch[at] = "▀"
+            fg[at], bg[at] = px[0::2][:high, :wide], px[1::2][:high, :wide]
 
         def put(r, c, text, color=INK, back=None):
             if not 0 <= r < rows:
@@ -407,8 +347,7 @@ class Explorer:
 
         self.hits, self.taps = {}, {}
         if self.small:
-            put(self.top + d // 4, self.left + (d - 4) // 2, "back", INK2)
-            self.listing = (0, cols)
+            self.listing = (self.left + across + 1, cols)
             self.page(put, rows, cols)
             return ch, fg.round().astype(np.uint8), bg.round().astype(np.uint8)
         n = self.pick or self.focus
@@ -419,24 +358,18 @@ class Explorer:
         if len(facts) + 30 < cols:
             put(0, cols - len(facts) - 1, facts, INK2)
 
-        # middle of the ring: the thing being looked at, or the place we are in
-        room = int(self.r0 * 1.72)
-        name = [(x, False) for x in wrap(n.name if n is not self.root else self.root.name, room, 3)]
-        said = name + [(clip(t, room), b) for t, b in self.middle(n)]
-        mid = self.top + d // 4 - len(said) // 2
-        for i, (t, bright) in enumerate(said):
-            put(mid + i, self.left + (d - cells(t)) // 2, t, INK if bright else INK2)
-
         # list of what is inside the current place; this doubles as the legend
         if self.wide:
-            r, c, width, last = self.head + 1, self.left + d + 3, cols - self.left - d - 5, rows - 2
+            r, c, width, last = self.head + 1, self.left + across + 3, min(76, cols - self.left - across - 5), rows - 2
         else:
-            r, c, width, last = self.top + d // 2 + 1, 2, cols - 4, rows - 2
+            r, c, width, last = self.top + tall + 1, 2, cols - 4, rows - 2
         trail, t = [], self.focus
         while t:
             trail.append(t.name if t is not self.root else self.everything)
             t = t.parent
-        put(r - 1, c, clip(" › ".join(reversed(trail)), width), INK2)
+        put(r - 1, c, clip(("‹ " if len(trail) > 1 else "") + " › ".join(reversed(trail)), width), INK2)
+        if len(trail) > 1:
+            self.taps[r - 1] = ("back",)
         kids = self.focus.kids or [self.focus]
         chosen = self.pick
         while chosen and chosen.depth > self.focus.depth + 1:
@@ -459,12 +392,11 @@ class Explorer:
         for k in shown:
             size = self.amount(k)
             told = say(k, lines)
-            tall = 1 + len(told)
+            deep = 1 + len(told)
             if k is chosen:
-                for j in range(tall):
+                for j in range(deep):
                     put(r + j, c - 1, " " * (width + 1), INK, ROW)
-            for j in range(tall):
-                put(r + j, c, "██" if j == 0 else "  ", self.base[k.id])
+            put(r, c, "██", self.base[k.id])
             put(r, c + 3, clip(k.name, width - 5 - len(size)), INK)
             if lines == 1 and k.say:
                 free = width - 8 - len(k.name) - len(size)
@@ -474,11 +406,11 @@ class Explorer:
             put(r, c + width - len(size), size, INK)
             for j, line in enumerate(told):
                 put(r + 1 + j, c + 3, line, INK2)
-            for j in range(tall):
+            for j in range(deep):
                 self.hits[r + j] = k
-            r += tall + gap
+            r += deep + gap
         if len(shown) < len(kids):
-            put(r, c + 3, f"{len(kids)} in all: ↑↓ or point at the ring to see the others", INK2)
+            put(r, c + 3, f"{len(kids)} in all: ↑↓ or point at the page to see the others", INK2)
             r += 1
         self.listing = (c - 1, c + width)
 
@@ -501,20 +433,40 @@ class Explorer:
         return min(26, max((len(k.name) for k in kids), default=0)) + 3
 
     def at(self, col, row):
-        """What is under a cell: a node, "middle", or None."""
+        """What is under a cell: a node, "back" for a place with nothing on it, or None."""
         if self.listing[0] <= col < self.listing[1] and (row in self.hits or row in self.taps):
             return self.hits.get(row) or ("tap", self.taps[row])
-        x, y = col - self.left + 0.5 - self.R, (row - self.top) * 2 + 1 - self.R
-        rad = float(np.hypot(x, y))
-        if rad < self.r0:
-            return "middle"
-        turn = (np.arctan2(x, -y) / (2 * np.pi)) % 1.0
-        if self.lay:            # the image is what is on screen, so ask it
-            j = int((rad - self.r0) / self.ring)
-            i = self.lay["ids"][j][int(turn * BINS)] if rad <= self.R and j < self.rings else -1
-        else:
-            i = self.locate(np.array([rad]), np.array([turn]))[0][0]
-        return self.nodes[i] if i >= 0 else None
+        across, tall = self.box
+        x, y = col - self.left, row - self.top
+        if not (0 <= x < across and 0 <= y < tall):
+            return None
+        line = self.draft()["line"]
+        h, w = line.shape
+        part = line[int(y * h / tall):int((y + 1) * h / tall), min(w - 1, int((x + 0.5) * w / across))]
+        part = part[part >= 0]
+        return self.nodes[part[len(part) // 2]] if len(part) else "back"
+
+
+def lines_of(sheet):
+    """The lines of a small page: (node, kind, [(first letter, last letter) of each word])."""
+    out, before = [], None
+    for node, kind, text, indent in sheet:
+        if before and before != "title" and not (kind == before == "item"):
+            out += [(node, kind, [])] * (2 if kind == "title" else 1)
+        before = kind
+        for whole in text.split("\n") if kind == "code" else [text]:
+            line, at = [], indent
+            if kind == "code":
+                at += min(24, len(whole) - len(whole.lstrip()))
+            for word in whole.split():
+                long = min(cells(word), LETTERS - indent)
+                if line and at + long > LETTERS:
+                    out.append((node, kind, line))
+                    line, at = [], indent
+                line.append((at, at + long))
+                at += long + 1
+            out.append((node, kind, line))
+    return out
 
 
 def encode(new, old):
@@ -542,7 +494,6 @@ def encode(new, old):
 
 KEYS = re.compile(rb"\x1b_G([^\x1b]*)\x1b\\|\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b[\[O]([ABCD])|\x1b\[[0-9;?]*[a-zA-Z]|\x1b|[\x20-\x7e\r\n\t\x7f\x08\x03]|[\x80-\xff]+")
 CUT_OFF = re.compile(rb"\x1b(_[^\x1b]*\x1b?|\[[<0-9;?]*|O)?$")        # an escape sequence whose end hasn't arrived yet
-SCALES = [1.0, 0.75, 0.5, 0.35]
 
 
 class Screen:
@@ -551,10 +502,9 @@ class Screen:
     def __init__(self, fd, out):
         self.fd, self.out, self.old, self.image, self.n = fd, out, None, 0, 0
         self.sent = None            # when the last image went out, until the terminal confirms it
-        self.sharp, self.step = True, 2
         local = not os.environ.get("SSH_CONNECTION") and sys.version_info >= (3, 13)
         self.how = ("shared" if local else "direct") if self.supported() else "blocks"
-        self.names = {}
+        self.names, self.lost = {}, False                    # lost: the last picture didn't arrive
 
     def supported(self):
         self.write(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c")
@@ -583,12 +533,10 @@ class Screen:
             self.write(encode(new, self.old))
             self.old = new
             return
-        began = time.monotonic()
-        scale = SCALES[self.step] if moving else 1.0
-        w, h, px = v.picture(scale)
+        w, h, px = v.picture()
         self.n += 1
         new_id = 1 + self.n % 2
-        head = f"a=T,i={new_id},p=1,s={w},v={h},c={v.d},r={v.d // 2},z=-1,C=1"
+        head = f"a=T,i={new_id},p=1,s={w},v={h},c={v.box[0]},r={v.box[1]},z=-1,C=1"
         if self.how == "shared":
             m = shared_memory.SharedMemory(name=f"ex{os.getpid()}-{self.n}", create=True, size=px.nbytes, track=False)
             m.buf[:px.nbytes] = memoryview(px).cast("B")
@@ -604,12 +552,7 @@ class Screen:
         gone = b"\x1b_Ga=d,d=I,i=%d,q=2\x1b\\" % self.image if self.image else b""
         self.write(b"\x1b[?2026h" + encode(text, self.old).replace(b"\x1b[?2026l", b"").replace(b"\x1b[?2026h", b"")
                    + b"\x1b[%d;%dH" % (v.top + 1, v.left + 1) + image + gone + b"\x1b[?2026l")
-        self.old, self.image, self.sent, self.sharp = text, new_id, time.monotonic(), scale == 1.0
-        self.took = self.sent - began
-        if moving and self.took > 0.045 and self.step < len(SCALES) - 1:
-            self.step += 1
-        elif moving and self.took < 0.018 and self.step > 0:
-            self.step -= 1
+        self.old, self.image, self.sent = text, new_id, time.monotonic()
 
     def reply(self, text):
         """The terminal's answer about an image: i=<id>;OK, or what went wrong."""
@@ -620,7 +563,7 @@ class Screen:
         self.sent = None
         if m[2] != b"OK":
             self.how = "direct" if self.how == "shared" else "blocks"
-            self.old, self.image, self.sharp = None, 0, False
+            self.old, self.image, self.lost = None, 0, True
             self.write(b"\x1b_Ga=d,d=A,q=2\x1b\\")
 
     def release(self, i, unlink):
@@ -656,14 +599,18 @@ def run(v, wake=None, tick=None, opening=1.4):
     signal.signal(signal.SIGWINCH, lambda *_: None)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(3))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(3))
-    screen, zoom, held, told = None, None, b"", b""
+    screen, held, told = None, b"", b""
 
     def go(n):
-        nonlocal zoom
         if n is None or n is v.focus or n.parent is not None and v.enter(n) or not n.kids:
             return
-        zoom = (time.monotonic(), v.dom, (n.x0, n.x1, float(n.depth)))
         v.focus, v.pick = n, None
+
+    def up():
+        if v.focus.parent and not v.small:
+            v.focus, v.pick = v.focus.parent, None
+            return True
+        return v.back()
 
     def step(by):
         kids, cur = v.focus.kids, v.pick
@@ -681,8 +628,6 @@ def run(v, wake=None, tick=None, opening=1.4):
             wait = 5.0 if tick else None
             if tick and tick(v):
                 dirty = True
-                if zoom:
-                    zoom, v.dom = None, (v.focus.x0, v.focus.x1, float(v.focus.depth))
             if v.done:
                 break
             if screen.waiting():
@@ -694,20 +639,15 @@ def run(v, wake=None, tick=None, opening=1.4):
                 if v.reveal < 1:
                     v.reveal = min(1.0, (now - started) / opening)
                     moving = True
-                if zoom:
-                    t = ease((now - zoom[0]) / 0.5)
-                    v.dom = tuple(a + (b - a) * t for a, b in zip(zoom[1], zoom[2]))
-                    moving = True
-                    if t >= 1:
-                        v.dom, zoom = zoom[2], None
                 fading = v.settle(0.45)
                 if v.signal() != told:
                     told = v.signal()
                     screen.write(told)
-                if moving or fading or dirty or not screen.sharp:
+                if moving or fading or dirty or screen.lost:
+                    screen.lost = False
                     screen.draw(v, moving)
                     dirty = fading or moving
-                if dirty or not screen.sharp:
+                if dirty or screen.lost:
                     wait = 1.0 if screen.waiting() else max(0.0, 1 / 30 - (time.monotonic() - now))
             ready, _, _ = select.select([fd, rd], [], [], min(0.05, wait or 0.05) if held else wait)
             if rd in ready:
@@ -746,15 +686,15 @@ def run(v, wake=None, tick=None, opening=1.4):
                     elif b == 0 and m[5] == b"M":
                         dirty = True
                         if isinstance(what, tuple):
-                            v.tap(what[1])
-                        elif what == "middle" and (v.small or v.focus is v.root):
-                            v.back()
+                            up() if what[1] == ("back",) else v.tap(what[1])
+                        elif what == "back":
+                            up()
                         else:
-                            go(v.focus.parent if what == "middle" else what)
+                            go(what)
                     elif b in (64, 65):
                         v.wheel(1 if b == 65 else -1)
                         dirty = True
-                    elif b & 32 and not zoom:
+                    elif b & 32:
                         now = what if isinstance(what, Node) else v.rest()
                         dirty = dirty or now is not v.pick
                         v.pick = now
@@ -765,9 +705,7 @@ def run(v, wake=None, tick=None, opening=1.4):
                 elif m[0] in (b"\r", b"\n", b" "):
                     go(v.pick)
                 elif m[0] in (b"\x7f", b"\x08", b"\x1b", b"b"):
-                    if v.focus.parent and not v.small:
-                        go(v.focus.parent)
-                    elif v.back() is None and m[0] == b"\x1b":
+                    if up() is None and m[0] == b"\x1b":
                         v.done = True
                 elif m[0] == b"o":
                     v.note = v.act(v.pick or v.focus) or ""

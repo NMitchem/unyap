@@ -1,16 +1,17 @@
-"""A document as a ring to walk through: what it is about, the sections of each part, and every paragraph on the rim.
+"""A document you can walk through: the whole of it as a small page, colored by what it is about, beside a few plain words.
 
-Going into a section shows it as a page: what it says in plain words, then the document's own. It knows nothing about terminals.
+Going into a section shows what it says in plain words, then its own, with the small page at the side as a map. It knows nothing
+about terminals.
 """
 import base64, re
 from dataclasses import dataclass
 
 from .doc import PARSER, blocks
-from .explorer import ASK, GREY, INK, INK2, Explorer, Node, cells, clip, rgb, wrap
+from .explorer import ASK, GREY, INK, INK2, NEW, Explorer, Node, cells, clip, rgb, wrap
 
 WPM = 220
-NEW, CODE, BODY = rgb("#5cb2ff"), rgb("#2f2f32"), rgb("#c4c4c4")
-FADE = {"key": 0.0, "detail": 0.28, "record": 0.55}         # what matters less is darker
+CODE, BODY = rgb("#2f2f32"), rgb("#c4c4c4")
+FADE = {"key": 0.0, "detail": 0.45, "record": 0.75}         # what matters less is darker
 
 
 @dataclass
@@ -42,7 +43,7 @@ def bare(text):
     return re.sub(r"[*`_]", "", text).strip() or "Start"
 
 
-# ---- the ring
+# ---- the parts
 
 def outline(doc):
     """The document's own headings as up to 8 parts, for before Claude has read it: [(name, section ids)]."""
@@ -75,10 +76,8 @@ def paragraphs(s, fade):
 
 
 class Reader(Explorer):
-    keys = "click: go in   middle: back   q: quit"
-    short = keys
-    everything = "The whole document"
-    lines, head = 3, 5
+    keys = short = "click: go in   esc: back   q: quit"
+    lines, head = 3, 4
 
     def __init__(self, doc, seen=None, shelf=False):
         self.doc, self.seen, self.shelf = doc, seen, shelf
@@ -93,6 +92,7 @@ class Reader(Explorer):
 
     def tree(self):
         doc = self.doc
+        self.everything = bare(doc.title)
         groups = [(g["name"], g["say"], g["sections"], ("idea", i)) for i, g in enumerate(self.groups)] if self.groups else \
                  [(name, "", ids, ("part", ids[0])) for name, ids in outline(doc)]
         kids = []
@@ -120,6 +120,7 @@ class Reader(Explorer):
             if job == "explain":
                 self.plain[value] = f"Couldn't put it in plain words: {problem}"
             return
+        self.drawn = None                                   # the marks in the margin may be others now
         if job == "first":
             self.first = answer
         elif job == "explain":
@@ -141,13 +142,42 @@ class Reader(Explorer):
             if self.small:
                 self.pick = self.section_node(self.now)
 
+    def sheets(self):
+        """The document from top to bottom, each line belonging to the node of its paragraph."""
+        at, out, titles = {n.data: n for n in self.nodes if n.data}, [], []
+        for s in self.doc.sections:
+            node = at.get(("section", s.id))
+            if s.title and s.part < 2:
+                titles.append(bare(s.title))
+            if not node:
+                continue                                    # a heading with nothing under it goes with what follows
+            out += [(node, "title", t, 0) for t in titles]
+            titles = []
+            for i, b in enumerate(s.blocks):
+                n = at.get(("block", s.id, i))
+                if n and b.kind == "table":
+                    rows = [[" ".join("".join(x.text for x in cell).split()) for cell in row] for row in b.rows]
+                    out.append((n, "code", "\n".join("   ".join(row) for row in rows), 0))
+                elif n:
+                    out.append((n, "code" if b.kind == "code" else "item" if b.depth else "text", b.text if b.kind == "code" else b.plain, 3 * b.depth))
+        return [out]
+
+    def flag(self, n):
+        i = n.data[1]
+        if any(a["section"] == i and not self.reply(("ask", j)) for j, a in self.asked()):
+            return ASK
+        state = self.new.get(i)
+        if state == "changed" and n.data[0] == "block":
+            state = self.doc.sections[i].blocks[n.data[2]].mark not in self.seen.blocks(self.doc.sections[i])
+        return NEW if state and self.seen and (state != "changed") else None
+
     def section_node(self, i):
         return next((n for n in self.nodes if n.data == ("section", i)), None)
 
     def loading(self):
         return not self.groups and not self.waiting and "ideas" not in self.problems and not self.problems.get("off")
 
-    # ---- the words around the ring
+    # ---- the words beside the page
 
     def amount(self, n):
         return length(n.size)
@@ -163,9 +193,6 @@ class Reader(Explorer):
         key = sum(self.doc.sections[i].words for i, g in self.gists.items() if g["weight"] == "key")
         total = minutes(self.doc.words)
         return f"{minutes(key)} of {total} matters most" if key and key < 0.8 * self.doc.words and minutes(key) != total else f"{total} to read"
-
-    def middle(self, n):
-        return [(length(n.size), True)]
 
     def reserve(self):
         return 26
@@ -190,11 +217,12 @@ class Reader(Explorer):
         return out
 
     def below(self, n):
-        width = self.size[0] - self.left - self.d - 6 if self.wide else self.size[0] - 6
+        width = min(75, self.size[0] - self.left - self.box[0] - 6) if self.wide else self.size[0] - 6
         if n.data and n.data[0] == "block":
-            return [("", INK2)] + [(x, BODY) for x in wrap(n.more, width, 4)]
+            s = n.parent
+            return [("", INK2), (s.name, INK)] + [(x, BODY) for x in wrap(s.say, width, 3)] + [("", INK2)] + [(x, INK2) for x in wrap(n.more, width, 5)]
         if n.data and n.data[0] == "section" and self.focus.data != n.parent.data:
-            return [("", INK2)] + [(x, BODY) for x in wrap(n.say, width, 3)]
+            return [("", INK2), (n.name, INK)] + [(x, BODY) for x in wrap(n.say, width, 3)]
         out = []
         inside = None if n is self.root else {k.data[1] for k in n.kids if k.data[0] == "section"}
         asked = self.asked(inside)
@@ -210,7 +238,7 @@ class Reader(Explorer):
             out += [("", INK2), (f"New since you read it {self.seen.when}:", NEW)]
             out += [(f"  {self.name(i)}", BODY, ("open", i)) for i in fresh[:4]] + ([(f"  and {len(fresh) - 4} more", INK2)] if len(fresh) > 4 else [])
         if n is self.root and any(g["weight"] != "key" for g in self.gists.values()):
-            out += [None, ("", INK2), ("Bright parts are worth reading. Dark ones are details and history.", INK2)]
+            out += [None, ("", INK2), ("Bright is worth reading. Faded is details and history.", INK2)]
         return out
 
     def sending(self):
@@ -242,7 +270,7 @@ class Reader(Explorer):
         if not self.small:
             self.came = self.focus.path()
         self.now, self.scroll, self.seek = i, 0, block
-        self.focus, self.dom = self.root, (0.0, 1.0, 0.0)
+        self.focus = self.root
         self.pick = self.section_node(i)
         self.shrink(True)
         if i not in self.plain and self.doc.sections[i].words >= 60 and not self.problems.get("off"):
@@ -259,15 +287,14 @@ class Reader(Explorer):
                 return True
             return None
         self.focus = self.find(self.came or []) or self.root
-        self.dom = (self.focus.x0, self.focus.x1, float(self.focus.depth))
         self.pick, self.now, self.came = None, None, None
         self.shrink(False)
         self.settle_in()
         return True
 
     def order(self):
-        """Sections in the order of the ring."""
-        return [n.data[1] for n in self.nodes if n.data and n.data[0] == "section"]
+        """Sections from top to bottom."""
+        return sorted(n.data[1] for n in self.nodes if n.data and n.data[0] == "section")
 
     def arrow(self, way):
         if not self.small:
@@ -300,7 +327,7 @@ class Reader(Explorer):
             self.quit("sent")
 
     def answer(self, key, about, text):
-        old = self.reply(key)
+        old, self.drawn = self.reply(key), None
         self.replies = [r for r in self.replies if r.key != key]
         if text and not (old and old.text == text):         # the same answer again takes it back
             self.replies.append(Reply(about, text, key))
@@ -350,37 +377,39 @@ class Reader(Explorer):
 
     def page(self, put, rows, cols):
         s, node = self.doc.sections[self.now], self.section_node(self.now)
-        looked = self.pick                                  # another slice of the small ring says what it is, too
+        looked = self.pick                                  # another place on the map says what it is, too
         while looked and looked.data and looked.data[0] == "block":
             looked = looked.parent
-        x, width = self.left + self.d + 3, cols - self.left - self.d - 5
-        order, here = self.order(), looked if looked and looked is not self.root else node
-        section = here.data[1] if here.data[0] == "section" else None
-        got = self.gists.get(section)
-        r = 1
-        if section is not None:
-            put(r, x, clip(here.parent.name, width), self.base[here.parent.id])
-            r += 1
-        for line in wrap(here.name, width, 2):
-            put(r, x, line, INK)
-            r += 1
-        weight = {"key": "worth reading", "detail": "details", "record": "history"}.get(got["weight"]) if got else None
-        state = self.new.get(section) and f"{self.new[section]} since you read it"
-        put(r, x, clip(", ".join(q for q in (length(here.size), weight, state, f"{order.index(section) + 1} of {len(order)}" if section is not None else "") if q), width), INK2)
-        r += 2
-        for line in wrap(here.say, width, max(1, self.top + self.d // 2 - r)) if got or section is None or here is not node else []:
-            put(r, x, line, BODY)
-            r += 1
-        body = self.body(min(cols - 4, 84))
-        top, room = self.top + self.d // 2 + 1, rows - self.top - self.d // 2 - 3
+        x = self.left + self.box[0] + 3
+        width = min(cols - x - 2, 84)
+        order = self.order()
+
+        def about(n):
+            section = n.data[1] if n.data[0] == "section" else None
+            got = self.gists.get(section)
+            weight = {"key": "worth reading", "detail": "details", "record": "history"}.get(got["weight"]) if got else None
+            state = self.new.get(section) and f"{self.new[section]} since you read it"
+            out = [(n.parent.name, self.base[n.parent.id])] if section is not None else []
+            out += [(line, INK) for line in wrap(n.name, width, 2)]
+            out.append((clip(", ".join(q for q in (length(n.size), weight, state, f"{order.index(section) + 1} of {len(order)}" if section is not None else "") if q), width), INK2))
+            return out + [("", INK2)] + [(line, BODY) for line in wrap(n.say, width, 3)] if got or n is not node else out
+
+        put(0, x, clip("‹ " + self.everything, width), INK2)
+        self.taps[0] = ("back",)
+        mine = about(node)
+        for i, (text, color) in enumerate((about(looked) if looked and looked is not self.root else mine)[:max(7, len(mine))]):
+            put(2 + i, x, text, color)
+        body = self.body(width)
+        top = 3 + len(mine)
+        room = rows - top - 2
         if self.seek is not None:
             at = next((j for j, line in enumerate(body) if line.block == self.seek), 0)
             self.scroll, self.seek = at - 1 if at else 0, None
         self.scroll = max(0, min(self.scroll, len(body) - room))
         for j, line in enumerate(body[self.scroll:self.scroll + room]):
-            c = 2
+            c = x
             if line.bar is not None:
-                put(top + j, 0, "▌", line.bar)
+                put(top + j, x - 2, "▌", line.bar)
             for text, color, back in line.parts:
                 put(top + j, c, text, color, back)
                 c += cells(text)
@@ -394,7 +423,7 @@ class Reader(Explorer):
         if self.note:
             put(rows - 1, 1, clip(self.note, cols - 2), INK)
         else:
-            put(rows - 1, 1, clip("wheel: read on   → ←: next, previous   click the ring: go there   middle: back   q: quit", cols - 2), INK2)
+            put(rows - 1, 1, clip("wheel: read on   → ←: next, previous   click the small page: go there   esc: back   q: quit", cols - 2), INK2)
 
     def body(self, width):
         s, out = self.doc.sections[self.now], []

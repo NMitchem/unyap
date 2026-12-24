@@ -1,10 +1,11 @@
 import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 
+import numpy as np
 import pytest
 
 from plainly import brief, cli, demo, history
 from plainly.doc import PART, Document
-from plainly.explorer import cells
+from plainly.explorer import ASK, LETTERS, NEW, cells, lines_of
 from plainly.picker import Picker
 from plainly.reader import Reader, lay, minutes, outline
 
@@ -36,9 +37,9 @@ def said(r):
 
 
 def click(r, text):
-    """Click a line under the list, or on a page, by what it says."""
+    """Click a line beside the page by what it says."""
     row = next(i for i, line in enumerate(words(r)) if text in line)
-    what = r.at(4, row)
+    what = r.at(r.listing[0] + 2, row)
     r.tap(what[1]) if isinstance(what, tuple) else r.enter(what)
 
 
@@ -156,7 +157,7 @@ def test_a_renamed_section_is_not_new_and_a_removed_one_is_counted(tmp_path, mon
 
 # ---- the page
 
-def test_the_rings_are_the_whole_document(reader, doc):
+def test_the_parts_are_the_whole_document(reader, doc):
     for r in (reader, Reader(doc)):
         assert r.root.size == doc.words
         for n in r.nodes:
@@ -167,7 +168,7 @@ def test_the_rings_are_the_whole_document(reader, doc):
 def test_the_first_screen_says_what_matters(reader):
     text = "\n".join(words(reader))
     for part in ("about five times faster", "matters most", "Where it stands", "Still undecided", "What should happen to old exports", "○ Hold them and ask customers",
-                 "New since you read it 2 days ago", "click: go in   middle: back"):
+                 "New since you read it 2 days ago", "click: go in   esc: back"):
         assert part in text, part
     assert "Dual-write" not in text                         # the document's own jargon waits until it is asked for
 
@@ -178,6 +179,59 @@ def test_it_can_be_used_before_claude_has_read_it(doc):
     text = said(r).replace(" 2 min to read", "")
     assert "Claude is reading it" in text and "Status at 4f1c2aa" in text and "T9 cutover plan" in text
     assert len(outline(Document("\n\n".join(f"## S{i}\n\nword" for i in range(60))))) == 8
+
+
+def test_the_small_page_has_every_word_in_the_documents_order(doc):
+    r = Reader(doc)
+    r.resize(90, 66, (14, 28))
+    lines = lines_of(r.sheets()[0])
+    places = [n.data[1] for n, _, _ in lines]
+    assert places == sorted(places) and set(places) == set(r.order())
+    drawn = sum(len(w) for n, kind, w in lines if kind != "title")
+    assert drawn == sum(len(b.plain.replace(" | ", " ").split()) for s in doc.sections for b in s.blocks)
+    assert all(z <= LETTERS for _, _, w in lines for _, z in w)
+
+
+def test_pointing_at_a_line_finds_its_paragraph(reader):
+    across, tall = reader.box
+    found = [reader.at(reader.left + 5, reader.top + y) for y in range(tall)]
+    order = [n.data[1] for n in found if n != "back"]
+    assert order == sorted(order) and set(order) == set(reader.order())
+    assert reader.at(reader.left + across + 1, reader.top + 30) is None
+    reader.pick = next(n for n in found if n != "back" and n.data == ("block", 5, 2))
+    text = said(reader)
+    assert "The switch pauses imports for ten minutes" in text and "Flip IMPORT_READS=v2" in text
+    lit = np.abs(reader.target() - reader.base).max(axis=1)
+    here, other = reader.section_node(5), reader.section_node(1)
+    assert lit[here.id:here.last].max() < 30 < lit[other.id:other.last].min()
+
+
+def test_the_margin_shows_what_needs_you_and_what_is_new(reader):
+    mark = lambda kind, *at: reader.flag(next(n for n in reader.nodes if n.data == (kind, *at)))
+    assert mark("section", 3) is ASK and mark("section", 1) is None and mark("block", 4, 0) is NEW
+    reader.tap(("answer", 0, "Hold them and ask customers"))
+    assert mark("section", 3) is NEW                        # answered, but it is still new
+    assert reader.drawn is None
+
+
+@pytest.mark.parametrize("copies", [1, 12, 400])
+def test_a_document_of_any_length_fits(copies):
+    r = Reader(Document("\n\n".join([demo.TEXT] * copies)))
+    for size in ((90, 66), (120, 42), (60, 30)):
+        r.resize(*size, (14, 28))
+        across, tall = r.box
+        assert r.left + across <= size[0] and r.top + tall <= size[1]
+        ends = [r.draft()["line"].max(), max(n.id for n in r.nodes if not n.kids)]
+        assert ends[0] > 0.95 * ends[1]                     # down to the last lines
+
+
+def test_the_way_back_is_a_line_that_can_be_clicked(reader):
+    reader.focus = reader.root.kids[1]
+    row = next(i for i, line in enumerate(words(reader)) if "‹" in line)
+    assert reader.at(reader.listing[0] + 2, row) == ("tap", ("back",))
+    reader.open(5)
+    words(reader)
+    assert reader.at(reader.listing[0] + 2, 0) == ("tap", ("back",))
 
 
 def test_history_is_darker_than_what_matters(reader):
@@ -217,9 +271,9 @@ def test_back_returns_to_where_it_was(reader):
     idea = next(n for n in reader.root.kids if n.name == "What gets better")
     reader.focus = idea
     assert reader.enter(idea.kids[0]) and reader.focus is reader.root
-    assert reader.arrow("C") and reader.now == 4
+    assert reader.arrow("C") and reader.now == 3
     reader.back()
-    assert reader.focus.name == "What gets better" and reader.dom == (reader.focus.x0, reader.focus.x1, 1.0)
+    assert reader.focus.name == "What gets better" and not reader.small
 
 
 def test_claudes_parts_wait_for_someone_who_already_went_in(doc):
@@ -292,7 +346,7 @@ def test_it_draws_at_any_size(doc, size):
         r.got(job, value, told(job, value))
     for step in (lambda: None, lambda: r.open(4), lambda: r.got("explain", 4, demo.SWITCH), lambda: r.wheel(1), r.back):
         step()
-        w, h, px = r.picture(1.0)
+        w, h, px = r.picture()
         assert px.size == w * h and r.frame()[0].shape == (size[1], size[0])
 
 
@@ -355,13 +409,15 @@ def test_choosing_a_document(tmp_path, monkeypatch):
     assert [f.state for f in p.files] == ["", "you've read it", "changed since you read it"]
     for size in ((90, 66), (30, 12)):
         p.resize(*size, (14, 28))
-        assert p.picture(1.0)[2].size and p.frame()[0].shape == size[::-1]
+        assert p.picture()[2].size and p.frame()[0].shape == size[::-1]
     p.resize(90, 66, (14, 28))
     text = "\n".join(words(p))
     assert "Your agent just named one of these" in text and "Your agent just named it, written" in text and "Changed since you read it" in text
     assert p.enter(p.root.kids[1]) and p.done == paths[1]
-    p.enter(p.root.kids[2].kids[0])
-    assert p.done == paths[2]
+    across, tall = p.box
+    under = [p.at(p.left + c, p.top + r) for c in range(across) for r in range(tall)]
+    seen = {n.name for n in under if n not in (None, "back")}
+    assert seen == {"report.md", "plan.md", "notes.md"}     # the first page of each
 
 
 def terminal(args, answer, then, env, size=(40, 100, 1000, 800)):

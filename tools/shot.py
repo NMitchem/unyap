@@ -18,7 +18,7 @@ def shot(v, cols, rows):
         v.resize(cols, rows, CELL)
     while v.settle(1.0):
         pass
-    w, h, px = v.picture(1.0)
+    w, h, px = v.picture()
     im = Image.new("RGB", (cols * CELL[0], rows * CELL[1]), (25, 25, 25))
     im.paste(Image.frombytes("RGBA", (w, h), px.tobytes()).convert("RGB"), (v.left * CELL[0], v.top * CELL[1]))
     g, face = ImageDraw.Draw(im), font()
