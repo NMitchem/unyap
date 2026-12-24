@@ -79,16 +79,12 @@ def ask_which(block):
         sys.exit("No Markdown files here. Name one: plainly FILE")
     if len(paths) == 1:
         return paths[0]
-    home = os.getcwd() + os.sep
-    print("\nWhich document?\n")
-    for i, p in enumerate(paths, 1):
-        if n and i in (1, n + 1):
-            print("  Just named in the terminal" if i == 1 else "\n  Newest in this project")
-        print(f"  {i:>2}  {p.removeprefix(home)}")
-    while True:
-        got = input("\nNumber, or Enter for the first: ").strip() or "1"
-        if got.isdigit() and 1 <= int(got) <= len(paths):
-            return paths[int(got) - 1]
+    from .picker import Picker
+    from .screen import run
+    got = run(Picker(paths, n, os.path.realpath(os.getcwd())))
+    if got == "closed":
+        sys.exit(0)
+    return got
 
 
 def open_beside(argv):

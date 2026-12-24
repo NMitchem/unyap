@@ -11,6 +11,7 @@ BACK, CARD, LINE = (25, 25, 25), (37, 37, 39), (62, 62, 65)
 TEXT, SOFT, DIM = (228, 228, 228), (176, 176, 176), (134, 134, 134)
 ASK, NEW = (255, 184, 77), (92, 178, 255)           # what needs an answer, and what is new
 WPM = 220
+KEY, DETAIL, RECORD = (228, 228, 228), (112, 112, 118), (64, 64, 68)            # squares: worth reading, details, history
 
 
 @dataclass
@@ -46,7 +47,8 @@ def ago(seconds):
 
 
 def minutes(words):
-    return f"{max(1, round(words / WPM))} min"
+    n = max(1, round(words / WPM))
+    return f"{n} min" if n < 90 else f"{n // 60} h" + (f" {n % 60} min" if n % 60 else "")
 
 
 class Reader:
@@ -82,13 +84,16 @@ class Reader:
         """Lay the page out again, keeping what the person is looking at where it is."""
         keep = self.item(self.at) if self.page else None
         was = keep.y0 - self.top if keep and self.top > 0 else None
-        self.page = Layout(self).page
+        self.page = self.layout()
         now = self.item(self.at)
         if was is not None and now:
             self.top = now.y0 - was
         elif self.at and not now:
             self.at = None
         self.scroll(0)
+
+    def layout(self):
+        return Layout(self).page
 
     def item(self, at):
         return next((i for i in self.page.items if (i.kind, i.id) == at), None) if at else None
@@ -121,6 +126,8 @@ class Reader:
             self.toggle((action, value))
         elif action == "source":
             self.jump(*value)
+        elif action == "map":
+            self.jump(value, "")
         elif action == "answer":
             n, text = value
             self.at = ("ask", n)
@@ -314,7 +321,11 @@ class Reader:
             y = (self.h - size) * self.top / (self.page.height - self.h)
             g.rounded_rectangle((self.w - 6 * u, y, self.w - 3 * u, y + size), 2 * u, fill=LINE)
         s = self.mouse and self.spot(*self.mouse)
-        if s and s[4] in ("term", "source"):
+        if s and s[4] == "map":
+            for x0, y0, x1, y1, action, value in self.page.spots:
+                if action == "map" and value == s[5]:
+                    g.rounded_rectangle((x0 - 2 * u, y0 - self.top - 2 * u, x1 + u, y1 - self.top + u), 2 * u, outline=(255, 255, 255), width=max(1, round(1.5 * u)))
+        if s and s[4] in ("term", "source", "map"):
             self.tip(g, s)
         return im
 
@@ -325,6 +336,10 @@ class Reader:
             t = s[5]
             head, body = t["term"], t["meaning"]
             foot = {"guess": "Claude's guess. The document doesn't explain it.", "general": "A common technical term."}.get(t["source"], "")
+        elif s[4] == "map":
+            part = self.doc.sections[s[5]]
+            got = self.map and self.map["gists"].get(part.id)
+            head, body, foot = part.title or "Before the first heading", got["gist"] if got else part.first, f"{minutes(part.words)}. Click to read it."
         else:
             head, body, foot = "The document says", f"“{s[5][1]}”", "Click to see it in place."
         small = Layout(self, only=True)
@@ -484,7 +499,6 @@ class Layout:
             if r.first["unsure"]:
                 note += " A number above isn't in the document: check it."
             self.words([Span(note)], 15, SOFT)
-            self.asks()
         elif "first" in r.problems:
             self.words([Span("No summary: " + r.problems["first"])], 17, SOFT)
             self.words([Span("Below is each section's own first sentence.")], 15, DIM)
@@ -493,10 +507,69 @@ class Layout:
             self.y += 6 * u
             self.words([Span("You can start below: each section shows its first sentence.")], 15, DIM)
         self.changes()
+        self.shape()
         if r.first:
+            self.asks()
             self.steps()
             self.decided()
         self.rows()
+
+    def shape(self):
+        """The whole document, a square for every so many words, so its size and the part that matters are seen at once."""
+        r, u, d = self.r, self.u, self.r.doc
+        if d.words < 400:
+            return
+        pitch, side = 10 * u, 8.5 * u
+        across = int(self.width / pitch)
+        each = next(n for n in (5, 10, 20, 25, 50, 100, 200, 500, 1000, 10 ** 9) if d.words / n + len(d.sections) / 2 <= across * 15)
+        asked = {a["section"] for a in r.first["needs_you"]} if r.first else set()
+        states = {"ask": [ASK, "asks you something", 0], "new": [NEW, "new or changed", 0], "key": [KEY if r.map else DETAIL, "worth reading", 0],
+                  "detail": [DETAIL, "details", 0], "record": [RECORD, "history", 0]}
+        self.y += 22 * u
+        x, y, squares = 0.0, self.y, []
+        for s in d.sections:
+            if not s.blocks:
+                continue
+            got = r.map and r.map["gists"].get(s.id)
+            state = "ask" if s.id in asked else "new" if r.new.get(s.id) else got["weight"] if got else "key" if not r.map else "detail"
+            states[state][2] += s.words
+            start = x
+            for _ in range(max(1, round(s.words / each))):
+                if x + side > self.width:
+                    self.spot(self.x + start, y, self.x + x, y + pitch, "map", s.id)
+                    x, start, y = 0.0, 0.0, y + pitch
+                squares.append((self.x + x, y, states[state][0]))
+                x += pitch
+            self.spot(self.x + start, y, self.x + x, y + pitch, "map", s.id)
+            x += 3 * u                                      # a little space between sections
+        def paint(g, dy, dx=0):
+            for a, b, color in squares:
+                g.rectangle((round(a + dx), round(b + dy), round(a + dx + side) - 1, round(b + dy + side) - 1), fill=color)
+        self.put(self.y, y + pitch, paint)
+        self.y = y + pitch + 7 * u
+        total = f"{minutes(d.words)} of reading"
+        worth = sum(states[k][2] for k in ("ask", "new", "key"))
+        if r.map and worth < d.words * 0.9:
+            bright = "The " + minutes(worth) + (" in color or white is" if states["ask"][2] or states["new"][2] else " in white is")
+            self.words([Span(f"{total}. {bright} what matters now.")], 15, TEXT)
+        else:
+            self.words([Span(total + ".")], 15, TEXT)
+        self.legend([(c, text) for c, text, n in states.values() if n] if r.map else [], f"one square: {each} words")
+
+    def legend(self, items, last):
+        u, f, x = self.u, fonts.font(13 * self.u, 400), self.x
+        top = self.y
+        for color, text in [*items, (None, last)]:
+            w = fonts.width(text, f) + (14 * u if color else 0)
+            if x > self.x and x + w > self.x + self.width:
+                x, self.y = self.x, self.y + 19 * u
+            def paint(g, dy, dx=0, x=x, y=self.y, color=color, text=text):
+                if color:
+                    g.rectangle((round(x), round(y + 6 * u + dy), round(x + 8 * u), round(y + 14 * u + dy)), fill=color)
+                fonts.draw(g, x + (14 * u if color else 0), y + 14.5 * u + dy, text, f, DIM)
+            self.put(self.y, self.y + 20 * u, paint)
+            x += w + 18 * u
+        self.y += 20 * u
 
     def asks(self):
         r, u = self.r, self.u
@@ -604,7 +677,7 @@ class Layout:
     def rows(self):
         r, u, d = self.r, self.u, self.r.doc
         words = d.words
-        self.heading(f"The document: {words:,} words, about {minutes(words)}")
+        self.heading("The document, part by part" if words >= 400 else f"The document: {words:,} words")
         self.y += 4 * u
         i = 0
         while i < len(d.sections):

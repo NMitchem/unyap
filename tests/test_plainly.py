@@ -4,7 +4,8 @@ import pytest
 
 from plainly import brief, cli, demo, fonts, history
 from plainly.doc import PART, Document
-from plainly.reader import Reader
+from plainly.picker import Picker
+from plainly.reader import Reader, minutes
 
 
 @pytest.fixture
@@ -286,6 +287,70 @@ def test_newest_documents_come_first(tmp_path):
     git("add", "old.md")
     git("commit", "-m", "x")
     assert [os.path.basename(p) for p in cli.newest(str(tmp_path / "sub"))] == ["new.md", "old.md"]
+
+
+def squares(r):
+    return [q for q in r.page.spots if q[4] == "map"]
+
+
+def test_the_map_shows_every_section_by_its_length(doc):
+    r = Reader(doc)
+    r.resize(1300, 1500, 1.5)
+    r.got("sections", None, brief.check_sections(doc, demo.SECTIONS))
+    long = [s for s in doc.sections if s.blocks]
+    assert list(dict.fromkeys(q[5] for q in squares(r))) == [s.id for s in long]
+    wide = {s.id: sum(q[2] - q[0] for q in squares(r) if q[5] == s.id) for s in long}
+    a, b = max(long, key=lambda s: s.words), min(long, key=lambda s: s.words)
+    assert wide[a.id] > wide[b.id]
+    pitch = 10 * r.u
+    n = {i: round(w / pitch) for i, w in wide.items()}
+    assert n[a.id] / max(1, n[b.id]) == pytest.approx(a.words / max(b.words, 1), rel=0.5)
+
+
+def test_clicking_the_map_opens_that_section(doc):
+    r = Reader(doc)
+    r.resize(1300, 900, 1.5)
+    r.got("sections", None, brief.check_sections(doc, demo.SECTIONS))
+    x0, y0, x1, y1, _, section = squares(r)[-1]
+    r.move((x0 + x1) / 2, (y0 + y1) / 2)
+    r.draw()                                                # with its name in a card
+    r.click((x0 + x1) / 2, (y0 + y1) / 2)
+    assert r.at == ("row", section) and section in r.open
+    assert 0 <= r.item(r.at).y0 - r.top < r.h
+
+
+def test_time_to_read_is_said_the_way_people_say_it():
+    assert [minutes(220 * n) for n in (0, 1, 89, 90, 120, 207)] == ["1 min", "1 min", "89 min", "1 h 30 min", "2 h", "3 h 27 min"]
+
+
+def test_choosing_a_document(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    names = ["report", "plan", "notes"]
+    for i, n in enumerate(names):
+        (tmp_path / f"{n}.md").write_text(f"# The {n} of the week\n" + "word " * 900 * (i + 1))
+    paths = [str(tmp_path / f"{n}.md") for n in names]
+    from plainly.doc import Document
+    history.save(paths[1], Document((tmp_path / "plan.md").read_text(), paths[1]))
+    history.save(paths[2], Document("old", paths[2]))
+    os.utime(paths[1], (1000, 1000))
+    os.utime(paths[2], (time.time() + 50, time.time() + 50))
+    p = Picker(paths, 1, str(tmp_path))
+    assert [f.state for f in p.files] == ["", "read", "changed"]
+    for size in ((1358, 1700, 1.55), (400, 300, 1.0)):
+        p.resize(*size)
+        assert p.draw().size == size[:2]
+    p.text("j")
+    p.key("enter")
+    assert p.done == paths[1]
+    p = Picker(paths)
+    p.resize(1300, 1000, 1.5)
+    x0, y0, x1, y1, *_ = next(q for q in p.page.spots if q[5] == 2)
+    p.click((x0 + x1) / 2, (y0 + y1) / 2)
+    assert p.done == paths[2]
+    p = Picker(paths)
+    p.resize(1300, 1000, 1.5)
+    p.text("acesq")                                         # letters that mean something in the reader do nothing here
+    assert p.done == "closed"
 
 
 def terminal(args, answer, then, env, size=(40, 100, 1000, 800)):

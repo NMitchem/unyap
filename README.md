@@ -2,12 +2,14 @@
 
 Read the long Markdown your coding agent wrote. The point comes first, the rest when you ask for it.
 
-![A progress log opened in plainly: one sentence in large type, a question with buttons to answer it, what changed since last time, a line of stages, and one sentence for each section](assets/demo.png)
+![A progress log opened in plainly: one sentence in large type, a map of the whole document made of small squares, a question with buttons to answer it, what changed since last time, a line of stages, and one sentence for each section](assets/demo.png)
 
 Agents write plans, reports and logs that run to thousands of words, full of names they made up. Other viewers make that text
 prettier. plainly helps you take it in:
 
 - **The first screen is the document in a few sentences:** the outcome, what needs you, where it stands, what is worth knowing.
+- **You see its size before you read it.** The whole document is drawn as small squares: white is worth reading, amber asks you
+  something, blue is new, grey is detail and history. Point at a square to see what it is, and click to go there.
 - **Each section is one sentence** until you open it. History and evidence are folded away.
 - **You can check every line.** Point at one to see the words it came from, and click to see them in place. A line whose
   evidence isn't in the document is left out, and a number that isn't there is marked.
@@ -32,7 +34,8 @@ It needs [Claude Code](https://claude.com/claude-code), signed in, and a termina
 
 ## Use
 
-`plainly PLAN.md` opens a document, and `plainly` alone lists the ones your agent just named and the newest in the project.
+`plainly PLAN.md` opens a document, and `plainly` alone lets you choose: the ones your agent just named, then
+the newest in the project, with how long each one is and whether it changed since you read it.
 
 **With a key, in Rex.** Press it in the agent's pane, and your answers go back to that pane:
 
