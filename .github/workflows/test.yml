@@ -14,7 +14,7 @@ jobs:
         os: [ubuntu-latest]
         python: ["3.11", "3.14"]
         include:
-          - os: macos-latest
+          - os: macos-15-intel # GitHub often has no Apple silicon machine free, and then the run fails untested
             python: "3.14"
     steps:
       - uses: actions/checkout@v7.0.1
